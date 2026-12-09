@@ -18,15 +18,10 @@
     "scopes": "auto"
   },
   "pr": {
-    "base": "dev",
+    "base": "main",
     "title": {
       "convention": "conventional"
     }
-  },
-  "release": {
-    "promote": "auto",
-    "stages": ["dev", "main"],
-    "timeout": 600
   },
   "mergeDeps": {
     "merge": "grouped"
@@ -47,14 +42,10 @@
       "template": null
     }
   },
-  "docs": {
-    "preset": "package",
-    "render": "duxt"
-  },
   "work": {
     "tracker": "github",
     "cap": 10,
-    "branch": "branch:dev",
+    "branch": "branch:main",
     "parallel": false,
     "labels": {
       "ready": "ai: ready",
@@ -90,14 +81,6 @@
         "concurrency": 8,
         "branch": "worktree",
         "parallel": true
-      }
-    },
-    "parallel-worktree-queue": {
-      "work": {
-        "concurrency": 8,
-        "branch": "worktree",
-        "parallel": true,
-        "queueBranch": true
       }
     }
   }
