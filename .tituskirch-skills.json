@@ -18,10 +18,15 @@
     "scopes": "auto"
   },
   "pr": {
-    "base": "main",
+    "base": "dev",
     "title": {
       "convention": "conventional"
     }
+  },
+  "release": {
+    "promote": "auto",
+    "stages": ["dev", "main"],
+    "timeout": 600
   },
   "mergeDeps": {
     "merge": "grouped"
@@ -45,7 +50,7 @@
   "work": {
     "tracker": "github",
     "cap": 10,
-    "branch": "branch:main",
+    "branch": "branch:dev",
     "parallel": false,
     "labels": {
       "ready": "ai: ready",
