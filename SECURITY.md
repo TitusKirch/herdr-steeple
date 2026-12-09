@@ -4,7 +4,7 @@
 
 Steeple is a layout for Herdr. It runs shell commands on this computer and on every machine connected in Herdr: read-only ones to measure use and limits, and two setup scripts that only run after a click in their dialog. All of them are in `mods/steeple/scripts.js`.
 
-Only the **tip of `main`** is supported.
+Only the **latest release** is supported.
 
 ## Reporting a Vulnerability
 
