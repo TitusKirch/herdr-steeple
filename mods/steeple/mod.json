@@ -1,0 +1,13 @@
+{
+  "place": "none",
+  "title": "Steeple",
+  "palette": [
+    {
+      "title": "Overview",
+      "command": "layout.select",
+      "args": { "stack": "stage", "child": "overview" },
+      "group": "Steeple",
+      "words": "dashboard machines agents limits steeple"
+    }
+  ]
+}

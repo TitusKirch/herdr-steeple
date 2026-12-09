@@ -11,10 +11,15 @@ const config: Configuration = {
     const files = filenames.filter((f) => !f.includes('pnpm-lock.yaml'));
     return files.length > 0 ? `pnpm exec oxfmt ${files.join(' ')}` : [];
   },
-  '*.{js,ts,mjs,cjs}': (filenames) => [
-    `pnpm exec oxlint --fix --deny-warnings ${filenames.join(' ')}`,
-    `pnpm exec oxfmt ${filenames.join(' ')}`
-  ]
+  '*.{js,ts,mjs,cjs}': (filenames) => {
+    const files = filenames.filter((f) => !f.includes('/mods/steeple-side/'));
+    return files.length > 0
+      ? [
+          `pnpm exec oxlint --fix --deny-warnings ${files.join(' ')}`,
+          `pnpm exec oxfmt ${files.join(' ')}`
+        ]
+      : [];
+  }
 };
 
 export default config;

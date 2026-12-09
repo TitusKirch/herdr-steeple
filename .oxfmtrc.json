@@ -7,7 +7,7 @@
   "trailingComma": "none",
   "ignorePatterns": [
     "**/node_modules/**",
-    "CHANGELOG.md",
+    "mods/steeple-side/**",
     "pnpm-lock.yaml",
     "README.md",
     "AGENTS.md"
