@@ -14,14 +14,16 @@ cp -r herdr-steeple/layouts herdr-steeple/mods ~/.config/herdr-app/
 herdr-app do layout.switch --name steeple
 ```
 
-It stays Herdr: the same sidebar, tabs and terminals. Steeple adds one page and a status row. `Ctrl+Shift+L` switches layouts, so your old one is always a key away.
+It stays Herdr: the same sidebar, tabs and terminals. Steeple adds two pages, Overview and Inbox, and a status row. `Ctrl+Shift+L` switches layouts, so your old one is always a key away.
 
 ## ✨ Features
 
-- **🖥️ All machines at a glance**: CPU, RAM and disk for this computer and every machine connected in Herdr, as cards or as a table.
+- **🖥️ All machines at a glance**: CPU, RAM and disk for this computer and every machine connected in Herdr, in cards or a compact view.
 - **📈 History**: the last hour works right away. 24 hours, 7 and 30 days come from [sysstat](https://github.com/sysstat/sysstat), which the **Keep history** button sets up in a terminal you can watch.
 - **⏳ Limits with a forecast**: how your Claude and Codex limits grow, and whether they last until the reset.
-- **🤖 Agents by machine**: who needs you, who works, who is done. A click opens the terminal.
+- **📥 Inbox**: who needs you and what they ask, what finished and how it begins, who works and who seems stuck. Sub-agents count too. A click or Enter opens the terminal.
+- **🕐 Session**: since when you work, what it used of each subscription and how much got done, with ranges from 1 hour to 30 days.
+- **📌 Pinned pages**: keep Overview or Inbox as a tab in every space.
 - **🎨 Your theme**: light, dark and custom colors just work.
 
 ## 🔎 Good to know
@@ -44,4 +46,4 @@ Issues and PRs are welcome, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 [MIT](LICENSE) © [Titus Kirch](https://github.com/TitusKirch/) / [IT-Dienstleistungen Titus Kirch](https://kirch.dev)
 
-`mods/steeple-side` is derived from Herdr's own sidebar and licensed under [Apache-2.0](mods/steeple-side/LICENSE).
+`mods/steeple-side` and `mods/steeple-tabs` are derived from Herdr's own sidebar and tab row and licensed under [Apache-2.0](mods/steeple-side/LICENSE).
