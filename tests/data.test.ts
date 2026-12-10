@@ -11,7 +11,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
-import { parseLimits, windows, zoom } from '../mods/steeple/limits.js';
+import {
+  amount,
+  creditState,
+  history,
+  usedIn,
+  parseLimits,
+  windows,
+  zoom
+} from '../mods/steeple/limits.js';
 import {
   RANGES,
   addReading,
@@ -280,6 +288,7 @@ test('both mods switch views the same way', () => {
   const stage = (mod: string) =>
     readFileSync(new URL(`../mods/${mod}/stage.js`, import.meta.url), 'utf8');
   assert.equal(stage('steeple'), stage('steeple-side'));
+  assert.equal(stage('steeple'), stage('steeple-tabs'));
 });
 
 test('own readings fill in where the recorder has none yet', () => {
@@ -297,4 +306,136 @@ test('own readings fill in where the recorder has none yet', () => {
   const both = withLive(history, hour);
   assert.deepEqual(both.slice(0, 2), history);
   assert.equal(both.length, 3);
+});
+
+test('Codex credits are read, lowest of ten minutes kept, and their pace worked out', () =>
+  inHome((home) => {
+    const dir = join(home, '.codex/sessions/2026');
+    mkdirSync(dir, { recursive: true });
+    const line = (time: string, balance: string) =>
+      `{"timestamp":"2026-01-15T${time}.000Z","type":"event_msg","payload":{"type":"token_count","rate_limits":{"limit_id":"codex","limit_name":null,"primary":{"used_percent":100.0,"window_minutes":10080,"resets_at":1769000000},"secondary":null,"credits":{"has_credits":true,"unlimited":false,"balance":"${balance}"},"plan_type":"pro"}}}`;
+    writeFileSync(
+      join(dir, 'a.jsonl'),
+      [
+        line('10:00:00', '1000.5'),
+        line('10:04:00', '990'),
+        line('10:05:00', '995'),
+        line('12:00:00', '800')
+      ].join('\n')
+    );
+    const { readings, credits } = parseLimits(
+      sh(home, scripts.CODEX, ['600000'])
+    );
+    assert.equal(readings.length, 1);
+    assert.deepEqual(
+      credits.map((c: { balance: number }) => c.balance),
+      [990, 800]
+    );
+    const now = Date.parse('2026-01-15T12:00:00Z');
+    const state = creditState(credits, now)!;
+    assert.equal(state.balance, 800);
+    // 190 from 10:04, the lowest of its ten minutes, to 12:00: 2,359 a day, gone in about 8 hours.
+    assert.equal(Math.round(state.perDay), 2359);
+    assert.equal(Math.round((state.gone! - now) / HOUR), 8);
+    assert.equal(state.spentSince(now - 3 * HOUR), true);
+    assert.equal(state.spentSince(now), false);
+    assert.equal(creditState([], now), null);
+  }));
+
+test('amounts stay short', () => {
+  assert.deepEqual([9954.17, 17943, 61371.8, 120000].map(amount), [
+    '9,954',
+    '17.9k',
+    '61.4k',
+    '120k'
+  ]);
+});
+
+test('the past of a window: each run, cut short where an early reset began the next', () => {
+  const week = 7 * DAY,
+    reading = (at: number, used: number, reset: number) => ({
+      at,
+      minutes: 10080,
+      used,
+      reset
+    });
+  const a = now - 20 * DAY,
+    b = now - 3 * DAY;
+  const runs = history(
+    [
+      reading(a + HOUR, 10, a + week),
+      reading(a + 2 * DAY, 100, a + week),
+      // Reset early, two days into the next week of the first.
+      reading(b, 0, b + week),
+      reading(b + DAY, 30, b + week),
+      reading(now - 40 * DAY, 50, now - 33 * DAY)
+    ],
+    10080,
+    now - 30 * DAY,
+    now
+  );
+  assert.deepEqual(
+    runs.map((r) => [r.start, r.end]),
+    [
+      [a, a + week],
+      [b, b + week]
+    ]
+  );
+  const early = history(
+    [reading(a, 0, a + week), reading(a + DAY, 5, a + DAY + week)],
+    10080,
+    now - 30 * DAY,
+    now
+  );
+  assert.equal(early[0].end, a + DAY);
+  assert.equal(early[1].start, a + DAY);
+});
+
+test('a limit reset early, with the same reset time, starts again from there', () => {
+  const reset = now + 2 * DAY;
+  const at = (ago: number, used: number) => ({
+    at: now - ago,
+    minutes: 10080,
+    used,
+    reset
+  });
+  const [week] = windows(
+    [
+      at(4 * DAY, 40),
+      at(3 * HOUR, 99),
+      at(2 * HOUR, 0),
+      // An idle session redrawing what it saw before the reset.
+      at(110 * MINUTE, 99),
+      at(100 * MINUTE, 1),
+      at(HOUR, 3),
+      // An older number from a parallel session.
+      at(50 * MINUTE, 2)
+    ],
+    now
+  );
+  assert.equal(week.used, 3);
+  assert.equal(week.empty, null);
+  // A lone low number, not yet confirmed, is no reset.
+  const [still] = windows([at(DAY, 80), at(HOUR, 1)], now);
+  assert.equal(still.used, 80);
+});
+
+test('what a session used, across an early reset', () => {
+  const at = (ago: number, used: number, reset: number) => ({
+    at: now - ago,
+    minutes: 10080,
+    used,
+    reset
+  });
+  const reset = now + 2 * DAY;
+  const readings = [
+    at(10 * HOUR, 40, reset),
+    at(6 * HOUR, 50, reset),
+    at(4 * HOUR, 70, reset),
+    at(3 * HOUR, 0, reset),
+    at(2 * HOUR, 1, reset),
+    at(HOUR, 12, reset)
+  ];
+  // From 50 to 70 before the reset, then 0 to 12 after it.
+  assert.equal(usedIn(readings, 10080, now - 5 * HOUR, now), 32);
 });
