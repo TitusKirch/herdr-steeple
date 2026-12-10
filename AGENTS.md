@@ -12,8 +12,8 @@ A layout for the Herdr desktop app: `layouts/steeple.json` plus two mods. `RECIP
 - `metrics.js`, `limits.js`, `time.js` and `scripts.js` import nothing from Herdr, so Node can test them. Keep it that way.
 - Herdr interrupts long computations. Average and filter in `scripts.js` on the machine, and cache what `render` needs.
 - `scripts.js` has to run in plain `sh` with any `awk`. Everything there only reads, except the two setup scripts behind a dialog.
-- `mods/steeple-side` is derived from Herdr's `sheet-side` and stays as close to it as possible: no formatting, no refactoring. Its README lists every change.
-- `stage.js` exists in both mods, because one mod can't import another. Keep the copies identical.
+- `mods/steeple-side` and `mods/steeple-tabs` are derived from Herdr's `sheet-side` and `sheet-tabs` and stay as close to them as possible: no formatting, no refactoring. Their READMEs list every change.
+- `stage.js` exists in all three mods, because one mod can't import another. Keep the copies identical.
 - No machine names, project names or accounts in code, tests or screenshots. `preview.png` shows made-up data.
 - Conventional Commits. PRs go to `dev`. A promotion PR brings `dev` to `main`, where release-please releases. Merge it with a merge commit, never a squash, or release-please finds no `feat:` or `fix:`.
 - Everything in `layouts/` and `mods/` is the product: a change people notice is a `feat` or `fix`, never a `refactor`.

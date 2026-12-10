@@ -12,7 +12,10 @@ const config: Configuration = {
     return files.length > 0 ? `pnpm exec oxfmt ${files.join(' ')}` : [];
   },
   '*.{js,ts,mjs,cjs}': (filenames) => {
-    const files = filenames.filter((f) => !f.includes('/mods/steeple-side/'));
+    const files = filenames.filter(
+      (f) =>
+        !f.includes('/mods/steeple-side/') && !f.includes('/mods/steeple-tabs/')
+    );
     return files.length > 0
       ? [
           `pnpm exec oxlint --fix --deny-warnings ${files.join(' ')}`,

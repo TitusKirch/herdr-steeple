@@ -10,14 +10,66 @@ import {
   theme,
   window
 } from 'herdr';
-import { find, go } from './stage.js';
+import { PAGES, find, go, pinned, showPage, togglePin } from './stage.js';
 import { glyph, mark, own, programIcon } from './ui.js';
 
 const HEIGHT = 35;
 const stop = (_e, cx) => cx.stop_propagation();
 
+// The pinned pages, and the one shown if it isn't pinned, first.
+function shownPages(page) {
+  const pins = pinned();
+  return pins.some((p) => p.id === page)
+    ? pins
+    : [PAGES.find((p) => p.id === page) ?? PAGES[0], ...pins];
+}
+
+// One of Steeple's pages as a tab: the shown one joins the sheet below, as a terminal's tab does.
+function pageTab(t, page, active, foot) {
+  const pins = pinned().some((p) => p.id === page.id);
+  const body = h_flex()
+    .id(`page-${page.id}`)
+    .h(HEIGHT)
+    .px(active ? 13 : 11)
+    .gap(7)
+    .rounded_t(9)
+    .items_center()
+    .text_size(12.5)
+    .when(active, (el) =>
+      el.bg(t.background).font_medium().text_color(t.foreground)
+    )
+    .when(!active, (el) =>
+      el
+        .text_color(t.muted)
+        .cursor_pointer()
+        .hover((s) => s.bg(t.hover))
+        .on_mouse_down('left', stop)
+        .on_click(() => showPage(page.id))
+    )
+    .when(pins, (el) =>
+      el
+        .tooltip(`${page.name} · right-click to unpin`)
+        .on_mouse_down('right', (_e, cx) => {
+          cx.stop_propagation();
+          togglePin(page.id);
+        })
+    )
+    .child(own(page.icon, 14))
+    .child(page.name);
+  if (!active) return body;
+  return div()
+    .relative()
+    .h(HEIGHT)
+    .px(9)
+    .flex_none()
+    .child(body)
+    .child(foot('left').left(0))
+    .child(foot('right').right(0));
+}
+
 // The row above Overview: Overview itself, then the space's tabs as the way back to them.
-export function topBar() {
+// `page`: which of Steeple's pages is shown, overview or inbox.
+export function topBar(page = 'overview') {
   const t = theme(),
     w = window(),
     root = layout(),
@@ -128,29 +180,7 @@ export function topBar() {
           )
       )
     )
-    .child(
-      div()
-        .relative()
-        .h(HEIGHT)
-        .px(9)
-        .flex_none()
-        .child(
-          h_flex()
-            .h(HEIGHT)
-            .px(13)
-            .gap(7)
-            .rounded_t(9)
-            .items_center()
-            .bg(t.background)
-            .text_size(12.5)
-            .font_medium()
-            .text_color(t.foreground)
-            .child(own('home', 14))
-            .child('Overview')
-        )
-        .child(foot('left').left(0))
-        .child(foot('right').right(0))
-    )
+    .children(shownPages(page).map((p) => pageTab(t, p, p.id === page, foot)))
     .child(h_flex().min_w(0).overflow_hidden().children(tabs.map(tab)))
     .child(
       h_flex()

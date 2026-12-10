@@ -4,7 +4,7 @@ import { checking, focused, panes, props, window } from 'herdr';
 import { overviewShown, showWork } from './stage.js';
 import { Collector, store } from './store.js';
 import { statusRow } from './status.js';
-import { overview } from './overview.js';
+import { inboxPage, overview } from './overview.js';
 import { topBar } from './bar.js';
 import { claudeDialog, historyDialog } from './setup.js';
 
@@ -21,8 +21,9 @@ export default class Steeple extends View {
     this.days = 30;
     if (this.part === 'status') this.collector = new Collector(cx);
     if (checking()) return;
-    if (this.part === 'overview') this.focus.focus();
-    if (this.part === 'status' || this.part === 'overview') {
+    const page = this.part === 'overview' || this.part === 'inbox';
+    if (page) this.focus.focus();
+    if (this.part === 'status' || page) {
       let version = -1,
         drawn = 0;
       cx.timer.every(1000, (cx) => {
@@ -56,13 +57,15 @@ export default class Steeple extends View {
         this.follow(cx);
         return statusRow(this);
       case 'bar':
-        return topBar();
+        return topBar(props()?.page);
       case 'history':
         return historyDialog(this);
       case 'claude':
         return claudeDialog(this);
       case 'overview':
         return overview(this);
+      case 'inbox':
+        return inboxPage(this);
       default:
         return div();
     }

@@ -213,7 +213,7 @@
               "id": "sidebar-nav",
               "type": "block",
               "size": {
-                "px": 34
+                "px": 98
               },
               "content": {
                 "mod": "steeple-side",
@@ -282,7 +282,7 @@
                   },
                   "window_drag": true,
                   "content": {
-                    "mod": "sheet-tabs"
+                    "mod": "steeple-tabs"
                   }
                 },
                 {
@@ -443,6 +443,64 @@
                     },
                     {
                       "id": "overview-right-margin",
+                      "type": "row",
+                      "size": {
+                        "px": 8
+                      },
+                      "children": []
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "inbox",
+              "type": "column",
+              "resizable": false,
+              "children": [
+                {
+                  "id": "inbox-bar",
+                  "type": "block",
+                  "size": {
+                    "px": 46
+                  },
+                  "window_drag": true,
+                  "content": {
+                    "mod": "steeple",
+                    "props": {
+                      "part": "bar",
+                      "page": "inbox"
+                    }
+                  }
+                },
+                {
+                  "id": "inbox-body",
+                  "type": "row",
+                  "resizable": false,
+                  "children": [
+                    {
+                      "id": "inbox-sheet",
+                      "type": "column",
+                      "background": "background",
+                      "corners": {
+                        "radii": [11, 11, 11, 11],
+                        "outside": "chrome"
+                      },
+                      "children": [
+                        {
+                          "id": "inbox-page",
+                          "type": "block",
+                          "content": {
+                            "mod": "steeple",
+                            "props": {
+                              "part": "inbox"
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "id": "inbox-right-margin",
                       "type": "row",
                       "size": {
                         "px": 8

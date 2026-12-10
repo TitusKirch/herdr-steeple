@@ -8,6 +8,35 @@
       "args": { "stack": "stage", "child": "overview" },
       "group": "Steeple",
       "words": "dashboard machines agents limits steeple"
+    },
+    {
+      "title": "Inbox",
+      "command": "layout.select",
+      "args": { "stack": "stage", "child": "inbox" },
+      "group": "Steeple",
+      "words": "agents waiting done needs you steeple"
+    },
+    {
+      "title": "Open Overview in a tab",
+      "command": "tab.new",
+      "args": {
+        "name": "Overview",
+        "mod": "steeple",
+        "props": { "part": "overview" }
+      },
+      "group": "Steeple",
+      "words": "dashboard pin keep tab steeple"
+    },
+    {
+      "title": "Open Inbox in a tab",
+      "command": "tab.new",
+      "args": {
+        "name": "Inbox",
+        "mod": "steeple",
+        "props": { "part": "inbox" }
+      },
+      "group": "Steeple",
+      "words": "agents waiting pin keep tab steeple"
     }
   ]
 }
