@@ -1010,14 +1010,7 @@ function compactCards(ctx, providers) {
     const c = l && long.used >= 100 ? credits(ctx, p, l) : null;
     return small(`compact-${p.id}`)
       .child(
-        title(
-          programIcon(t, p.program ?? p, 14),
-          p.name,
-          div()
-            .text_size(12)
-            .text_color(ahead?.warn ? t.working : t.muted)
-            .child(ahead?.text ?? '')
-        )
+        title(programIcon(t, p.program ?? p, 14), p.name, paceText(t, ahead))
       )
       .when(Boolean(long), (el) =>
         el
@@ -1305,14 +1298,7 @@ function providerCard(ctx, p, columns) {
         )
       )
       .child(div().flex_1())
-      .when(Boolean(ahead), (el) =>
-        el.child(
-          div()
-            .text_size(12)
-            .text_color(ahead?.warn ? t.working : t.muted)
-            .child(ahead?.text ?? '')
-        )
-      )
+      .when(Boolean(ahead), (el) => el.child(paceText(t, ahead)))
   );
   if (!p.windows.length)
     return box.child(
@@ -1456,6 +1442,27 @@ function creditLine(ctx, c) {
           .child(point ? moment(point.at, c.span) : c.note)
       )
   );
+}
+
+// Where a limit is heading, a warning in its color, and when it resets beside it in grey.
+function paceText(t, ahead) {
+  return h_flex()
+    .gap(6)
+    .flex_none()
+    .text_size(12)
+    .whitespace_nowrap()
+    .child(
+      div()
+        .text_color(ahead?.warn ? t.working : t.muted)
+        .child(ahead?.text ?? '')
+    )
+    .when(Boolean(ahead?.resets), (el) =>
+      el.child(
+        div()
+          .text_color(t.muted)
+          .child(`resets ${dayTime(ahead.resets)}`)
+      )
+    );
 }
 
 // Machines with Claude Code that don't note its limits yet.

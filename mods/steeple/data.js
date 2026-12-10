@@ -295,12 +295,14 @@ export function pace(provider, now, exact = false) {
           credits.gone && credits.gone < full.reset
             ? `Credits on pace to run out ${exact || credits.gone - now < DAY ? roughly(credits.gone, now) : weekday(credits.gone)}`
             : 'Used up, on credits',
+        resets: full.reset,
         warn: true
       };
     return {
       text: isShort(full)
         ? `${windowName(full.minutes)} limit used up`
         : 'Used up',
+      resets: full.reset,
       warn: true
     };
   }
@@ -316,6 +318,7 @@ export function pace(provider, now, exact = false) {
       text: tag(empty)
         ? `${tag(empty)}on pace to run out ${when}`
         : `On pace to run out ${when}`,
+      resets: empty.reset,
       warn: true
     };
   }
