@@ -188,11 +188,20 @@ const fold = (view, key, open = false) => ({
   }
 });
 
+// How wide a row's columns are: roomy when the list has the page's width, tighter beside the
+// screen in compact.
+function columns(ctx) {
+  const room = ctx.compact ? ctx.width - 456 : ctx.width;
+  return room > 1100
+    ? { where: 280, branch: 170, subs: 170, right: 150 }
+    : { where: 200, branch: 130, subs: 120, right: 90 };
+}
+
 function where(ctx, a, narrow = false) {
   const { t } = ctx;
   return h_flex()
     .when(narrow, (el) => el.flex_1().min_w(0))
-    .when(!narrow, (el) => el.w(ctx.width > 900 ? 280 : 200).flex_none())
+    .when(!narrow, (el) => el.w(columns(ctx).where).flex_none())
     .gap(6)
     .items_center()
     .overflow_hidden()
@@ -227,88 +236,117 @@ function line(
 ) {
   const { t, view } = ctx;
   const team = fold(view, `team ${a.address}`);
-  return h_flex()
-    .gap(12)
-    .items_center()
-    .min_w(0)
-    .child(mark(t, a.status))
-    .child(programIcon(t, a.program, 15))
-    .child(where(ctx, a, narrow))
-    .when(!narrow, (el) =>
-      el.child(
-        div()
-          .flex_1()
-          .min_w(0)
-          .truncate()
-          .text_size(13)
-          .text_color(t.muted)
-          .child(says)
+  return (
+    h_flex()
+      .gap(12)
+      .items_center()
+      .min_w(0)
+      .child(mark(t, a.status))
+      .child(programIcon(t, a.program, 15))
+      .child(where(ctx, a, narrow))
+      .when(!narrow, (el) =>
+        el.child(
+          div()
+            .flex_1()
+            .min_w(0)
+            .truncate()
+            .text_size(13)
+            .text_color(t.muted)
+            .child(says)
+        )
       )
-    )
-    .when(!narrow && Boolean(a.branch), (el) =>
-      el.child(
+      // Branch, sub-agents and time in columns of their own width, so the rows of a list line up;
+      // one without a branch or sub-agents leaves its column empty.
+      .when(!narrow, (el) =>
+        el.child(
+          h_flex()
+            .w(columns(ctx).branch)
+            .flex_none()
+            .min_w(0)
+            .when(Boolean(a.branch), (c) =>
+              c.child(
+                div()
+                  .min_w(0)
+                  .truncate()
+                  .px(6)
+                  .rounded(4)
+                  .bg(t.surface)
+                  .text_size(11.5)
+                  .text_color(t.muted)
+                  .child(a.branch)
+              )
+            )
+        )
+      )
+      .when(!narrow, (el) =>
+        el.child(
+          h_flex()
+            .w(columns(ctx).subs)
+            .flex_none()
+            .when(Boolean(a.subs?.length), (c) =>
+              c.child(subsToggle(ctx, a, team))
+            )
+        )
+      )
+      .when(narrow && Boolean(a.subs?.length), (el) =>
+        el.child(subsToggle(ctx, a, team))
+      )
+      .when(Boolean(tools), (el) => el.child(tools))
+      .child(
         div()
           .flex_none()
-          .max_w(180)
-          .truncate()
-          .px(6)
-          .rounded(4)
-          .bg(t.surface)
-          .text_size(11.5)
-          .text_color(t.muted)
-          .child(a.branch)
-      )
-    )
-    .when(Boolean(a.subs?.length), (el) =>
-      el.child(
-        h_flex()
-          .id(`subs-${a.address}`)
-          .flex_none()
-          .gap(4)
-          .items_center()
-          .px(6)
-          .h(22)
-          .rounded(5)
-          .cursor_pointer()
+          .when(narrow, (c) => c.min_w(64))
+          .when(!narrow, (c) => c.w(columns(ctx).right).truncate())
+          .text_right()
           .text_size(12)
-          .text_color(t.dim)
-          .hover((s) => s.text_color(t.foreground).bg(t.surface))
-          .on_mouse_down('left', (_e, cx) => cx.stop_propagation())
-          .on_click((_e, cx) => {
-            cx.stop_propagation();
-            team.flip();
-            cx.notify();
-          })
-          .child(subagentText(a.subs))
-          .child(team.open ? own('chevron-up', 12) : glyph('chevron-down', 12))
+          .text_color(rightColor ?? t.muted)
+          .child(right)
       )
-    )
-    .when(Boolean(tools), (el) => el.child(tools))
-    .child(
-      div()
-        .flex_none()
-        .min_w(64)
-        .text_right()
-        .text_size(12)
-        .text_color(rightColor ?? t.muted)
-        .child(right)
-    );
+  );
 }
 
-// An action beside a group's heading: quiet text with an icon, a surface only under the pointer.
+// The button that unfolds an agent's sub-agents.
+function subsToggle(ctx, a, team) {
+  const { t } = ctx;
+  return h_flex()
+    .id(`subs-${a.address}`)
+    .flex_none()
+    .gap(4)
+    .items_center()
+    .px(6)
+    .h(22)
+    .rounded(5)
+    .cursor_pointer()
+    .text_size(12)
+    .text_color(t.dim)
+    .hover((s) => s.text_color(t.foreground).bg(t.surface))
+    .on_mouse_down('left', (_e, cx) => cx.stop_propagation())
+    .on_click((_e, cx) => {
+      cx.stop_propagation();
+      team.flip();
+      cx.notify();
+    })
+    .child(subagentText(a.subs))
+    .child(team.open ? own('chevron-up', 12) : glyph('chevron-down', 12));
+}
+
+// An action beside a group's heading, framed like the choices in the page's head.
 function headingAction(t, id, icon, label, action, color = null) {
   return h_flex()
     .id(id)
-    .h(22)
-    .px(8)
+    .h(28)
+    .px(10)
     .gap(6)
     .items_center()
-    .rounded(6)
+    .rounded(8)
+    .border(1)
+    .border_color(t.border)
+    .bg(t.surface)
     .flex_none()
     .cursor_pointer()
     .text_size(12)
     .text_color(color ?? t.muted)
-    .hover((s) => s.bg(t.surface).text_color(color ?? t.foreground))
+    .hover((s) => s.text_color(color ?? t.foreground))
     .on_mouse_down('left', (_e, cx) => cx.stop_propagation())
     .on_click((e, cx) => {
       cx.stop_propagation();
