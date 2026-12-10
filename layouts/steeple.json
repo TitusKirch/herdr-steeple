@@ -213,7 +213,7 @@
               "id": "sidebar-nav",
               "type": "block",
               "size": {
-                "px": 98
+                "px": 130
               },
               "content": {
                 "mod": "steeple-side",
@@ -501,6 +501,64 @@
                     },
                     {
                       "id": "inbox-right-margin",
+                      "type": "row",
+                      "size": {
+                        "px": 8
+                      },
+                      "children": []
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "sessions",
+              "type": "column",
+              "resizable": false,
+              "children": [
+                {
+                  "id": "sessions-bar",
+                  "type": "block",
+                  "size": {
+                    "px": 46
+                  },
+                  "window_drag": true,
+                  "content": {
+                    "mod": "steeple",
+                    "props": {
+                      "part": "bar",
+                      "page": "sessions"
+                    }
+                  }
+                },
+                {
+                  "id": "sessions-body",
+                  "type": "row",
+                  "resizable": false,
+                  "children": [
+                    {
+                      "id": "sessions-sheet",
+                      "type": "column",
+                      "background": "background",
+                      "corners": {
+                        "radii": [11, 11, 11, 11],
+                        "outside": "chrome"
+                      },
+                      "children": [
+                        {
+                          "id": "sessions-page",
+                          "type": "block",
+                          "content": {
+                            "mod": "steeple",
+                            "props": {
+                              "part": "sessions"
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "id": "sessions-right-margin",
                       "type": "row",
                       "size": {
                         "px": 8

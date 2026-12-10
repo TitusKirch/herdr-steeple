@@ -185,7 +185,7 @@ export function inboxPage(view) {
 }
 
 // A page of Steeple's: its head, then what scrolls under it. The keys walk its inbox.
-function page(view, t, head, children) {
+export function page(view, t, head, children) {
   return (
     v_flex()
       .id('steeple-overview')

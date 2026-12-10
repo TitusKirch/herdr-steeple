@@ -6,6 +6,7 @@ import { Collector, store } from './store.js';
 import { statusRow } from './status.js';
 import { inboxPage, overview } from './overview.js';
 import { topBar } from './bar.js';
+import { sessionsPage } from './sessions.js';
 import { claudeDialog, historyDialog } from './setup.js';
 
 // One mod for all of Steeple's own parts, because only copies of the same mod share what was
@@ -21,7 +22,7 @@ export default class Steeple extends View {
     this.days = 30;
     if (this.part === 'status') this.collector = new Collector(cx);
     if (checking()) return;
-    const page = this.part === 'overview' || this.part === 'inbox';
+    const page = ['overview', 'inbox', 'sessions'].includes(this.part);
     if (page) this.focus.focus();
     if (this.part === 'status' || page) {
       let version = -1,
@@ -66,6 +67,8 @@ export default class Steeple extends View {
         return overview(this);
       case 'inbox':
         return inboxPage(this);
+      case 'sessions':
+        return sessionsPage(this);
       default:
         return div();
     }

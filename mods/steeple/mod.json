@@ -17,6 +17,13 @@
       "words": "agents waiting done needs you steeple"
     },
     {
+      "title": "History",
+      "command": "layout.select",
+      "args": { "stack": "stage", "child": "sessions" },
+      "group": "Steeple",
+      "words": "sessions past days worked steeple"
+    },
+    {
       "title": "Open Overview in a tab",
       "command": "tab.new",
       "args": {

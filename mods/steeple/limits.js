@@ -54,10 +54,11 @@ export function creditState(readings, now) {
       const before = sorted.findLast((r) => r.at <= time) ?? sorted[0];
       return before.balance > last.balance;
     },
-    // How many went since then; a top-up in between counts as none spent.
-    usedSince: (time) => {
-      const before = sorted.findLast((r) => r.at <= time) ?? sorted[0];
-      return Math.max(0, before.balance - last.balance);
+    // How many went from then until `until` (now if not given); a top-up in between counts as none spent.
+    usedSince: (time, until = Infinity) => {
+      const before = sorted.findLast((r) => r.at <= time) ?? sorted[0],
+        after = sorted.findLast((r) => r.at <= until) ?? sorted[0];
+      return Math.max(0, before.balance - after.balance);
     }
   };
 }
