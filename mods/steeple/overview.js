@@ -1429,25 +1429,33 @@ const foot = (t, left, right, room) =>
 function creditLine(ctx, c) {
   const { t } = ctx,
     point = hovered(ctx, c.sync, c.points);
-  return h_flex()
-    .h(18)
-    .gap(7)
-    .items_center()
-    .whitespace_nowrap()
-    .overflow_hidden()
-    .child(div().w(10).h(2).rounded(1).bg(c.color))
-    .child(div().text_size(12).text_color(t.muted).child('Credits'))
-    .child(
-      div()
-        .font_medium()
-        .child(`${amount(point ? point.shown : c.balance)} left`)
-    )
-    .child(
-      div()
-        .text_size(11.5)
-        .text_color(point ? t.dim : t.muted)
-        .child(point ? moment(point.at, c.span) : c.note)
-    );
+  return (
+    h_flex()
+      .h(18)
+      .gap(7)
+      .items_center()
+      .whitespace_nowrap()
+      .overflow_hidden()
+      // Dashed as its line in the graph.
+      .child(
+        h_flex()
+          .gap(2)
+          .child(div().w(4).h(2).rounded(1).bg(c.color))
+          .child(div().w(4).h(2).rounded(1).bg(c.color))
+      )
+      .child(div().text_size(12).text_color(t.muted).child('Credits'))
+      .child(
+        div()
+          .font_medium()
+          .child(`${amount(point ? point.shown : c.balance)} left`)
+      )
+      .child(
+        div()
+          .text_size(11.5)
+          .text_color(point ? t.dim : t.muted)
+          .child(point ? moment(point.at, c.span) : c.note)
+      )
+  );
 }
 
 // Machines with Claude Code that don't note its limits yet.

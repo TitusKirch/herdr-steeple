@@ -126,7 +126,7 @@ function runs(points) {
  * the time nothing was recorded yet. `top`: marks 100%, `grid`: also 50%. `fill`: true, or the fill's
  * opacity as two hex digits. `now`: where a thin line marks the present. `start`: a point to mark
  * with a dot, such as the first reading.
- * `under`: { points, color, ahead }, a second line in the same graph.
+ * `under`: { points, color, ahead }, a second line in the same graph, in long dashes.
  * `hover`: the point under the pointer, `on_hover(point | null, cx)` reports it; `hover_under`:
  * the second line's point there.
  */
@@ -199,7 +199,12 @@ export function graph(
   }
   if (under)
     for (const run of runs(under.points))
-      layers.push(paint(line(PathBuilder.stroke(2), run), under.color));
+      layers.push(
+        paint(
+          line(PathBuilder.stroke(1.5).dash_array([6, 3]), run),
+          under.color
+        )
+      );
   for (const guess of [before, ahead, under?.ahead].filter(Boolean))
     layers.push(
       paint(
