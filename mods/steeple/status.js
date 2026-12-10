@@ -1,10 +1,10 @@
 import { div } from 'gpui-kit';
 import { h_flex } from 'gpui-base';
-import { agents, openOverlay, run, settings, theme, updates } from 'herdr';
+import { openOverlay, run, settings, theme, updates } from 'herdr';
 import { showOverview } from './stage.js';
 import { machineList, providerList } from './store.js';
-import { counts, pace } from './data.js';
-import { windowName } from './limits.js';
+import { agentsByMachine, counts, pace } from './data.js';
+import { amount, windowName } from './limits.js';
 import { dayTime, clock, DAY } from './time.js';
 import { HIGH, glyph, mark, percent, programIcon, tone } from './ui.js';
 
@@ -60,7 +60,7 @@ export function statusRow(view) {
   const room = width - 350;
   const full =
     machines.reduce((sum, m) => sum + 210 + m.label.length * 6, 0) +
-    providers.reduce((sum, p) => sum + 161 + p.windows.length * 36, 0);
+    providers.reduce((sum, p) => sum + 161 + p.windows.length * 70, 0);
   const short = full > room;
   // Very narrow: what needs someone matters more than machines that are fine.
   const tiny = short && machines.length * 115 + providers.length * 170 > room;
@@ -71,6 +71,17 @@ export function statusRow(view) {
       .flex_none()
       .child(div().text_color(t.muted).child(label))
       .child(div().text_color(tone(t, value)).child(percent(value)));
+  // Limits show what is left: little left is the warning.
+  const left = (label, used) =>
+    h_flex()
+      .gap(5)
+      .flex_none()
+      .child(div().text_color(t.muted).child(label))
+      .child(
+        div()
+          .text_color(tone(t, used))
+          .child(used >= 100 ? 'used up' : `${percent(100 - used)} left`)
+      );
   const count = (status, n, text) =>
     h_flex()
       .gap(7)
@@ -127,12 +138,23 @@ export function statusRow(view) {
           .text_color(ahead?.warn ? t.working : tone(t, longest.used))
           .child(
             ahead?.warn && !tiny
-              ? `${percent(longest.used)}, ${ahead.text[0].toLowerCase()}${ahead.text.slice(1)}`
-              : percent(longest.used)
+              ? `${percent(100 - longest.used)} left, ${ahead.text[0].toLowerCase()}${ahead.text.slice(1)}`
+              : `${percent(100 - longest.used)} left`
           )
       );
+    const onCredits =
+      p.credits?.balance > 0 && p.windows.some((w) => !w.over && w.used >= 100);
     return el
-      .children(p.windows.map((w) => pair(windowName(w.minutes), w.used)))
+      .children(p.windows.map((w) => left(windowName(w.minutes), w.used)))
+      .when(onCredits, (el) =>
+        el.child(
+          h_flex()
+            .gap(5)
+            .flex_none()
+            .child(div().text_color(t.muted).child('Credits'))
+            .child(div().child(amount(p.credits.balance)))
+        )
+      )
       .when(!longest.over, (el) =>
         el.child(
           div()
@@ -144,7 +166,7 @@ export function statusRow(view) {
       );
   };
 
-  const n = counts(agents());
+  const n = counts([...agentsByMachine().values()].flat());
   return h_flex()
     .id('steeple-status')
     .size_full()

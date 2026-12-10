@@ -3,10 +3,27 @@ import { DAY, HOUR, MINUTE } from './time.js';
 /** The stretches of time the graphs can show, and how many points each is drawn with. */
 export const RANGES = [
   { id: '1h', label: 'last hour', span: HOUR, points: 60 },
+  { id: '3h', label: 'last 3 hours', span: 3 * HOUR, points: 36 },
+  { id: '6h', label: 'last 6 hours', span: 6 * HOUR, points: 72 },
+  { id: '9h', label: 'last 9 hours', span: 9 * HOUR, points: 108 },
+  { id: '12h', label: 'last 12 hours', span: 12 * HOUR, points: 96 },
   { id: '24h', label: 'last 24 hours', span: DAY, points: 96 },
   { id: '7d', label: 'last 7 days', span: 7 * DAY, points: 84 },
   { id: '30d', label: 'last 30 days', span: 30 * DAY, points: 30 }
 ];
+
+/** The session as a range: from its start, in steps of 5 minutes, at least 15. */
+export function sessionRange(start, now) {
+  const step = 5 * MINUTE,
+    span = Math.max(3 * step, Math.ceil((now - start) / step) * step);
+  return {
+    id: 'session',
+    name: 'Session',
+    label: 'this session',
+    span,
+    points: Math.max(12, Math.min(120, Math.round(span / (5 * MINUTE))))
+  };
+}
 
 const clamp = (v) => Math.max(0, Math.min(100, v));
 

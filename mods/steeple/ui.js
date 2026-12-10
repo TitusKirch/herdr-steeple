@@ -74,6 +74,35 @@ const paint = (path, color) =>
     .size_full();
 const at = (x) => `${Math.round(x * 10000) / 100}%`;
 
+// At most the first, lowest, highest and last point of every slice of the width: thousands of
+// readings over 30 days draw the same line with a few hundred, and drawing is what costs.
+function thin(run, slices = 120) {
+  if (run.length <= slices) return run;
+  const out = [];
+  let slice = null,
+    group = [];
+  const flush = () => {
+    if (!group.length) return;
+    const low = group.reduce((a, p) => (p.value < a.value ? p : a)),
+      high = group.reduce((a, p) => (p.value > a.value ? p : a));
+    const kept = [group[0], low, high, group.at(-1)].filter(
+      (p, i, all) => all.indexOf(p) === i
+    );
+    out.push(...kept.sort((a, b) => group.indexOf(a) - group.indexOf(b)));
+    group = [];
+  };
+  for (const p of run) {
+    const s = Math.floor(p.x * slices);
+    if (s !== slice) {
+      flush();
+      slice = s;
+    }
+    group.push(p);
+  }
+  flush();
+  return out;
+}
+
 // Unbroken stretches: a point without a value ends one.
 function runs(points) {
   const out = [[]];
@@ -87,15 +116,19 @@ function runs(points) {
   return out
     .filter((run) => run.length > 0)
     .map((run) =>
-      run.length > 1 ? run : [{ ...run[0], x: run[0].x - step }, run[0]]
+      run.length > 1 ? thin(run) : [{ ...run[0], x: run[0].x - step }, run[0]]
     );
 }
 
 /**
  * A small graph of { x: 0..1, value: 0..100 | null } points, as wide as its place.
  * `ahead`: { from, to, color }, a dashed line to where things are heading; `before`: the same for
- * the time nothing was recorded yet. `top`: marks 100%.
- * `hover`: the point under the pointer, `on_hover(point | null, cx)` reports it.
+ * the time nothing was recorded yet. `top`: marks 100%, `grid`: also 50%. `fill`: true, or the fill's
+ * opacity as two hex digits. `now`: where a thin line marks the present. `start`: a point to mark
+ * with a dot, such as the first reading.
+ * `under`: { points, color, ahead }, a second line in the same graph.
+ * `hover`: the point under the pointer, `on_hover(point | null, cx)` reports it; `hover_under`:
+ * the second line's point there.
  */
 export function graph(
   t,
@@ -108,7 +141,12 @@ export function graph(
     top = false,
     ahead = null,
     before = null,
+    grid = false,
+    now = null,
+    start = null,
+    under = null,
     hover = null,
+    hover_under = null,
     on_hover
   }
 ) {
@@ -119,7 +157,9 @@ export function graph(
         i ? b.line_to(at(p.x), y(p.value)) : b.move_to(at(p.x), y(p.value)),
       builder
     );
-  const known = points.filter((p) => p.value !== null);
+  const known = [...points, ...(under?.points ?? [])].filter(
+    (p) => p.value !== null
+  );
   const layers = [
     div().absolute().left(0).right(0).bottom(0).h(1).bg(t.border)
   ];
@@ -133,6 +173,17 @@ export function graph(
         t.input
       )
     );
+  if (grid)
+    for (const value of [50])
+      layers.push(
+        paint(
+          PathBuilder.stroke(1)
+            .dash_array([1, 5])
+            .move_to('0%', y(value))
+            .line_to('100%', y(value)),
+          t.border
+        )
+      );
   for (const run of runs(points)) {
     if (fill)
       layers.push(
@@ -141,12 +192,15 @@ export function graph(
             .line_to(at(run.at(-1).x), height)
             .line_to(at(run[0].x), height)
             .close(),
-          `${color}1f`
+          `${color}${fill === true ? '1f' : fill}`
         )
       );
     layers.push(paint(line(PathBuilder.stroke(1.5), run), color));
   }
-  for (const guess of [before, ahead].filter(Boolean))
+  if (under)
+    for (const run of runs(under.points))
+      layers.push(paint(line(PathBuilder.stroke(2), run), under.color));
+  for (const guess of [before, ahead, under?.ahead].filter(Boolean))
     layers.push(
       paint(
         PathBuilder.stroke(1.5)
@@ -156,18 +210,32 @@ export function graph(
         guess.color
       )
     );
-  if (hover)
+  const dot = (point, c) =>
+    div()
+      .absolute()
+      .left(at(point.x))
+      .top(y(point.value) - 3)
+      .ml(-3)
+      .size(7)
+      .rounded_full()
+      .bg(c);
+  if (now !== null)
+    layers.push(div().absolute().top(0).bottom(0).left(at(now)).w(1).bg(t.dim));
+  if (start)
     layers.push(
-      div().absolute().top(0).bottom(0).left(at(hover.x)).w(1).bg(t.dim),
-      div()
-        .absolute()
-        .left(at(hover.x))
-        .top(y(hover.value) - 3)
-        .ml(-3)
-        .size(7)
-        .rounded_full()
-        .bg(color)
+      dot(start, color)
+        .size(5)
+        .ml(-2)
+        .top(y(start.value) - 2)
     );
+  const pointer = hover ?? hover_under;
+  if (pointer)
+    layers.push(
+      div().absolute().top(0).bottom(0).left(at(pointer.x)).w(1).bg(t.dim)
+    );
+  if (hover) layers.push(dot(hover, color));
+  if (hover_under)
+    layers.push(dot({ ...hover_under, x: pointer.x }, under.color));
   return div()
     .id(id)
     .relative()
@@ -178,6 +246,9 @@ export function graph(
       el
         .on_mouse_move((e, cx) => {
           const x = e.local_position.x / e.bounds.width;
+          // Before anything was recorded there is nothing to show.
+          if (x < Math.min(...known.map((p) => p.x)) - 0.005)
+            return on_hover(null, cx);
           on_hover(
             known.reduce((best, p) =>
               Math.abs(p.x - x) < Math.abs(best.x - x) ? p : best
@@ -197,6 +268,8 @@ export function segmented(t, id, items, chosen, pick) {
     .p(2)
     .gap(2)
     .rounded(8)
+    .border(1)
+    .border_color(t.border)
     .bg(t.surface)
     .flex_none()
     .children(
