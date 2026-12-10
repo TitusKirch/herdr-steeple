@@ -188,13 +188,13 @@ const fold = (view, key, open = false) => ({
   }
 });
 
-function where(ctx, a) {
+function where(ctx, a, narrow = false) {
   const { t } = ctx;
   return h_flex()
-    .w(ctx.width > 900 ? 280 : 200)
+    .when(narrow, (el) => el.flex_1().min_w(0))
+    .when(!narrow, (el) => el.w(ctx.width > 900 ? 280 : 200).flex_none())
     .gap(6)
     .items_center()
-    .flex_none()
     .overflow_hidden()
     .whitespace_nowrap()
     .text_size(12.5)
@@ -217,7 +217,14 @@ const open = (a) => () =>
 
 // `says`: what to show for it, its title unless given. `right`: [text, color, tools], tools being
 // small buttons before the text.
-function line(ctx, a, [right, rightColor, tools = null] = [''], says = a.says) {
+// `narrow`: beside the list, where only who it is fits; its screen below says the rest.
+function line(
+  ctx,
+  a,
+  [right, rightColor, tools = null] = [''],
+  says = a.says,
+  narrow = false
+) {
   const { t, view } = ctx;
   const team = fold(view, `team ${a.address}`);
   return h_flex()
@@ -226,17 +233,19 @@ function line(ctx, a, [right, rightColor, tools = null] = [''], says = a.says) {
     .min_w(0)
     .child(mark(t, a.status))
     .child(programIcon(t, a.program, 15))
-    .child(where(ctx, a))
-    .child(
-      div()
-        .flex_1()
-        .min_w(0)
-        .truncate()
-        .text_size(13)
-        .text_color(t.muted)
-        .child(says)
+    .child(where(ctx, a, narrow))
+    .when(!narrow, (el) =>
+      el.child(
+        div()
+          .flex_1()
+          .min_w(0)
+          .truncate()
+          .text_size(13)
+          .text_color(t.muted)
+          .child(says)
+      )
     )
-    .when(Boolean(a.branch), (el) =>
+    .when(!narrow && Boolean(a.branch), (el) =>
       el.child(
         div()
           .flex_none()
@@ -455,10 +464,16 @@ function waiting(ctx, a, alone = false) {
         el.border_color(t.blocked)
       )
       .child(
-        line(ctx, a, [
-          a.since === null ? 'waiting' : `waiting ${age(now - a.since)}`,
-          t.blocked
-        ])
+        line(
+          ctx,
+          a,
+          [
+            a.since === null ? 'waiting' : `waiting ${age(now - a.since)}`,
+            t.blocked
+          ],
+          a.says,
+          alone
+        )
       )
       // Its sub-agents, unfolded by the button in its line, as in the other groups.
       .when(fold(view, `team ${a.address}`).open && a.subs?.length > 0, (el) =>
