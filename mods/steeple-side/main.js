@@ -6,7 +6,7 @@ import { agents, checking, keys, layout, openOverlay, props, run, spaces, termin
 import { AgentList, groupedBySpace } from "./agents.js";
 import { SidebarMenu, formatShortcut, icon } from "./menus.js";
 import { SpaceList } from "./spaces.js";
-import { pinned, shownPage, showInbox, showOverview, togglePin } from "./stage.js";
+import { pinned, shownPage, shownStatus, showInbox, showOverview, showPage, togglePin } from "./stage.js";
 import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, sidebarMode, rememberWidth, toggleSidebar } from "./sidebar.js";
 
 export default class SteepleSide extends View {
@@ -60,8 +60,11 @@ export default class SteepleSide extends View {
     const shown = shownPage();
     // The inbox's badge, in words: who waits for the person (sub-agents too, which have no
     // pane, so agents() leaves them out), and which agents finished unseen.
-    const waiting = terminals().filter(a => a.status === "blocked" || a.status === "error").length,
-      unseen = agents().filter(a => a.status === "done").length;
+    // One whose sub-agents still work counts as working, as the inbox lists it.
+    const all = terminals(), busy = new Set(all.filter(x => x.status === "working").map(x => x.parent));
+    const waiting = all.filter(a => a.status === "blocked" || a.status === "error").length,
+      unseen = agents().filter(a => shownStatus(a) === "done" && !busy.has(a.address)).length;
+    const inboxSays = [waiting && `${waiting} waiting`, unseen && `${unseen} done`].filter(Boolean).join(", ");
     const pins = pinned().map(p => p.id);
     // Pinned: a tab at the front of every space's tab row. The pin shows on hover, and stays once pinned.
     const pin = page => {
@@ -75,7 +78,7 @@ export default class SteepleSide extends View {
     };
     const item = (page, label, icon, on, action, badge = null) =>
       h_flex().id(`steeple-${page}`).h(30).px(narrow ? 0 : 8).gap(9).items_center().rounded(7).text_size(13).cursor_pointer()
-        .when(narrow, el => el.w(36).justify_center().tooltip(label)).when(!narrow, el => el.flex_1())
+        .when(narrow, el => el.relative().w(36).justify_center().tooltip(page === "inbox" && inboxSays ? `Inbox: ${inboxSays}` : label)).when(!narrow, el => el.flex_1())
         .text_color(on ? t.foreground : t.muted)
         .when(on, el => el.bg(t.selected)).when(!on, el => el.hover(s => s.bg(t.hover)))
         .on_hover((hovered, cx) => { const next = hovered ? page : this.navHover === page ? null : this.navHover; if (next !== this.navHover) { this.navHover = next; cx.notify(); } })
@@ -83,6 +86,9 @@ export default class SteepleSide extends View {
         .child(svg(`mods/steeple-side/${icon}.svg`).size(15).flex_none())
         .when(!narrow, el => el.child(div().flex_1().child(label)))
         .when(!narrow && Boolean(badge), el => el.child(badge))
+        // Narrow, the inbox shows a dot instead: red while someone waits, else blue for unseen work.
+        .when(narrow && page === "inbox" && (waiting > 0 || unseen > 0), el => el.child(div().absolute().top(4).right(6).size(8).rounded(4)
+          .border(2).border_color(t.chrome).bg(waiting > 0 ? t.blocked : t.done)))
         .when(!narrow && (this.navHover === page || pins.includes(page)), el => el.child(pin(page)));
     const count = (n, word, color) => div().text_size(11.5).font_medium().text_color(color).child(`${n} ${word}`);
     return v_flex().size_full().px(narrow ? 0 : 8).gap(2).when(narrow, el => el.items_center())
@@ -91,7 +97,8 @@ export default class SteepleSide extends View {
       .child(item("inbox", "Inbox", "inbox", shown === "inbox", showInbox,
         waiting || unseen
           ? h_flex().gap(8).when(waiting > 0, el => el.child(count(waiting, "waiting", t.blocked))).when(unseen > 0, el => el.child(count(unseen, "done", t.done)))
-          : null));
+          : null))
+      .child(item("sessions", "History", "history", shown === "sessions", () => showPage("sessions")));
   }
 
   // "Agents 12": the window has no status row to count them. Grouped by space, no

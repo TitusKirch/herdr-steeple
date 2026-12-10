@@ -2,6 +2,7 @@ import { agents, spaces, terminals } from 'herdr';
 import { isShort, windowName } from './limits.js';
 import { HIGH } from './ui.js';
 import { DAY, roughly, weekday } from './time.js';
+import { shownStatus } from './stage.js';
 
 const ORDER = ['blocked', 'error', 'working', 'done', 'idle'];
 const rank = (status) => {
@@ -56,11 +57,17 @@ export function agentsByMachine() {
       title !== a.space_name &&
       !/^[~/]/.test(a.title ?? '');
     if (!out.has(machine)) out.set(machine, []);
+    // Finished ones marked seen in Steeple read as idle. A finished sub-agent does too, as in
+    // Herdr's sidebar: what it did reaches the person through its agent.
     out.get(machine).push({
       ...a,
+      status: shownStatus(a),
       says: telling ? title : (a.program?.name ?? ''),
       branch: branchOf.get(a.space) ?? null,
-      subs: below(a.address)
+      subs: below(a.address).map((x) => ({
+        ...x,
+        status: x.status === 'done' ? 'idle' : x.status
+      }))
     });
   }
   for (const list of out.values())
@@ -191,9 +198,78 @@ export function screenText(text, waiting) {
   return said.slice(-3);
 }
 
-/** How many agents are in each state, sub-agents counted like any other. */
+const OPTION = /^[\s│┃]*([❯›>])?\s*(\d)\.\s+(.+?)\s*$/;
+// Options that only lead to typing: the terminal is the place for those.
+const TYPING = /type something|chat about this|other\b.*\btype/i;
+
+/**
+ * The menu a waiting agent shows, a permission or a question with choices, so it can be answered
+ * from the inbox: { options: [{ n, label, always, recommended }], at, key }. `at`: the option the
+ * cursor is on, `key`: the menu as a whole, to see it is still the same before answering. Null
+ * when there is none, or one that picks several (check boxes): those are answered in the terminal.
+ */
+export function choices(text) {
+  const lines = text.split('\n');
+  let found = null,
+    first = 0;
+  // The last run of options numbered 1, 2, 3 …, lines between them allowed (their descriptions).
+  for (let i = 0; i < lines.length; i++) {
+    const m = OPTION.exec(lines[i]);
+    if (!m) continue;
+    const n = Number(m[2]);
+    if (n === 1) {
+      found = [];
+      first = i;
+    } else if (!found || found.at(-1).n !== n - 1) {
+      found = null;
+      continue;
+    }
+    found.push({
+      n,
+      label: m[3].replace(/[\s│┃]+$/, ''),
+      cursor: Boolean(m[1])
+    });
+  }
+  if (!found || found.length < 2) return null;
+  if (found.some((o) => /^(\[[ x✔✓]?\]|[☐☑◯◉●○])\s/.test(o.label))) return null;
+  const at = found.findIndex((o) => o.cursor);
+  if (at < 0) return null;
+  const options = found.map(({ n, label }) => ({
+    n,
+    label: label.replace(/[\s│┃]+$/, '').replace(/\s+\((esc|[a-z])\)$/i, ''),
+    always: /don't ask again|always|for this session|for the rest of/i.test(
+      label
+    ),
+    recommended: /\(recommended\)/i.test(label),
+    typing: TYPING.test(label)
+  }));
+  // The question above the options belongs to the key: two permissions often offer the same.
+  const asked = lines
+    .slice(Math.max(0, first - 8), first)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  return {
+    options,
+    at,
+    key: [...asked, ...options.map((o) => o.label)].join('\n')
+  };
+}
+
+/** The keys that move a menu's cursor from `at` to option `n` and pick it. */
+export const keysFor = (menu, n) => {
+  const by = n - 1 - menu.at;
+  return [...Array(Math.abs(by)).fill(by > 0 ? 'down' : 'up'), 'enter'];
+};
+
+/**
+ * How many agents are in each state, sub-agents counted like any other. An agent counts as its team
+ * does: one that waits for its working sub-agents is working, as the inbox lists it.
+ */
 export function counts(list) {
-  const all = list.flatMap((a) => [a, ...(a.subs ?? [])]);
+  const all = list.flatMap((a) => [
+    { status: teamStatus(a) },
+    ...(a.subs ?? [])
+  ]);
   const n = (status) => all.filter((a) => a.status === status).length;
   return {
     blocked: n('blocked') + n('error'),

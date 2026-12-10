@@ -16,7 +16,7 @@ import {
   withLive
 } from './metrics.js';
 import { creditState, parseLimits, windows } from './limits.js';
-import { steadyText } from './data.js';
+import { choices, keysFor, steadyText } from './data.js';
 import { DAY, HOUR, MINUTE } from './time.js';
 
 // What was read so far. All copies of this mod share this module: the status row collects,
@@ -28,12 +28,60 @@ export const store = {
   // When the person's current session began and when they last did something.
   activity: { start: null, last: null },
   // Agents' turns that ended: { at, address, space, title, took }.
-  finished: []
+  finished: [],
+  // Sessions that ended, newest last: { start, end, turns, spans: [[from, to]] }.
+  sessions: []
 };
 
 // A pause this long ends a session: the next thing the person does starts a new one.
 export const PAUSE = 4 * HOUR;
 const FINISHED_KEPT = 2 * DAY;
+const SESSIONS_KEPT = 30 * DAY;
+// Steps this close together are one stretch of work; a longer gap shows as a break.
+const BREAK = 20 * MINUTE;
+
+/**
+ * A session's stretches of work. One begun before Steeple noted them counts as worked through
+ * until the first noted one: nothing says otherwise.
+ */
+export function withSpans(activity) {
+  const { start, last } = activity;
+  const spans = (activity.spans ??= [[start, last ?? start]]);
+  if (spans.length > 1 && spans[0][0] === start && spans[0][1] === start)
+    spans.splice(0, 2, [start, spans[1][1]]);
+  return activity;
+}
+
+/** A session as the history keeps it, once it ended with its last step. */
+export function endedSession({ start, last, spans }, finished) {
+  return {
+    start,
+    end: last,
+    turns: finished.filter((x) => x.at >= start && x.at <= last).length,
+    spans: spans?.length ? spans : [[start, last]]
+  };
+}
+
+/** The sessions for the history, newest first, the one going on now included (`now: true`). */
+export function sessionList(now) {
+  const { start, last, spans } = store.activity;
+  const current = start
+    ? [
+        {
+          ...endedSession({ start, last: now, spans }, store.finished),
+          end: now,
+          spans: (spans?.length ? spans : [[start, last ?? now]]).map(
+            ([a, b], i, all) => [
+              a,
+              i === all.length - 1 && now - b <= BREAK ? now : b
+            ]
+          ),
+          now: true
+        }
+      ]
+    : [];
+  return [...current, ...[...store.sessions].reverse()];
+}
 
 /** When the current session began: the person's first step after their last long pause. */
 export const sessionStart = () => store.activity.start;
@@ -154,6 +202,48 @@ export function screen(a, lines = 0) {
   return null;
 }
 
+const SEND_KEYS =
+  'PATH="$HOME/.local/bin:$PATH" a="$1"; shift; hc keys "$a" "$@"';
+
+/**
+ * Picks option `n` of the menu a waiting agent showed. Reads its screen again first and sends
+ * nothing if the menu changed since: the answer would land on another question. Resolves to what
+ * happened, in words.
+ */
+export async function answer(a, menu, n) {
+  const read = await exec('sh', ['-c', READ_SCREEN, 'sh', a.address, '0'], {
+    timeout: 8000
+  });
+  const now = read.code === 0 ? choices(read.stdout) : null;
+  if (!now || now.key !== menu.key)
+    return 'The question changed, nothing sent. Open it to answer.';
+  const sent = await exec(
+    'sh',
+    ['-c', SEND_KEYS, 'sh', a.address, ...keysFor(now, n)],
+    {
+      timeout: 8000
+    }
+  );
+  if (sent.code !== 0) return 'Could not send the answer. Open it to answer.';
+  screens.delete(a.address);
+  changed();
+  return `Sent ${n}.`;
+}
+
+const NUDGE = {
+  interrupt: 'PATH="$HOME/.local/bin:$PATH" hc interrupt "$1"',
+  ask: 'PATH="$HOME/.local/bin:$PATH" hc send "$1" "$2"'
+};
+const ASK = 'Where do you stand? If something holds you up, say what.';
+
+/** Stops a working agent's turn (`interrupt`) or asks where it stands (`ask`). True when sent. */
+export async function nudge(a, kind) {
+  const result = await exec('sh', ['-c', NUDGE[kind], 'sh', a.address, ASK], {
+    timeout: 70_000
+  });
+  return result.code === 0;
+}
+
 // Working agents' screens, looked at now and then, to see when they last showed something new.
 const steady = new Map();
 const LOOK_EVERY = 3 * MINUTE;
@@ -218,11 +308,12 @@ export class Collector {
 
   restore() {
     try {
-      const { activity, finished } = JSON.parse(
+      const { activity, finished, sessions } = JSON.parse(
         localStorage.getItem('session') ?? '{}'
       );
-      if (activity?.start) store.activity = activity;
+      if (activity?.start) store.activity = withSpans(activity);
       if (Array.isArray(finished)) store.finished = finished;
+      if (Array.isArray(sessions)) store.sessions = sessions;
     } catch {}
     // Nothing known yet: the session starts now.
     if (!store.activity.start)
@@ -259,7 +350,11 @@ export class Collector {
     const known = new Set(machines().map((m) => m.name));
     localStorage.setItem(
       'session',
-      JSON.stringify({ activity: store.activity, finished: store.finished })
+      JSON.stringify({
+        activity: store.activity,
+        finished: store.finished,
+        sessions: store.sessions
+      })
     );
     localStorage.setItem(
       'providers',
@@ -342,11 +437,24 @@ export class Collector {
       });
     }
     if (!active) return;
-    const { last } = store.activity;
+    const { start, last } = store.activity;
     if (!last || now - last >= PAUSE) {
-      store.activity = { start: now, last: now };
+      if (start && last) {
+        store.sessions.push(endedSession(store.activity, store.finished));
+        store.sessions = store.sessions.filter(
+          (x) => x.end > now - SESSIONS_KEPT
+        );
+      }
+      store.activity = { start: now, last: now, spans: [[now, now]] };
       changed();
-    } else store.activity.last = now;
+      return;
+    }
+    store.activity.last = now;
+    // The stretches worked in, for the history: a step after a break starts a new one.
+    const spans = withSpans(store.activity).spans;
+    const open = spans.at(-1);
+    if (now - open[1] <= BREAK) open[1] = now;
+    else spans.push([now, now]);
   }
 
   // Starts `work` unless it still runs or ran less than `every` ago.

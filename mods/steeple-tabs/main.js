@@ -1,7 +1,7 @@
 import { View, div, svg, image, PathBuilder, Background } from "gpui-kit";
 import { Button, h_flex, v_flex, ScrollHandle } from "gpui-base";
 import { spaces, panes, checking, run, openOverlay, closeOverlay, props, theme, window, shared, setShared, layout, settings, terminals } from "herdr";
-import { pinned, showPage, togglePin } from "./stage.js";
+import { pinned, shownStatus, showPage, togglePin } from "./stage.js";
 import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, railWidth, sidebarMode, sidebarWidthKey, resizeSidebar, rememberWidth, toggleSidebar, hideSidebar, showSidebar } from "./sidebar.js";
 
 
@@ -344,7 +344,7 @@ export default class Tabs extends View {
     };
     // Steeple's pinned pages, before the terminals' tabs. Their dot: the inbox's, as in the sidebar.
     const all = terminals();
-    const inboxDot = all.some(a => a.status === "blocked" || a.status === "error") ? "blocked" : all.some(a => a.status === "done") ? "done" : null;
+    const inboxDot = all.some(a => a.status === "blocked" || a.status === "error") ? "blocked" : all.some(a => !a.parent && shownStatus(a) === "done" && !all.some(x => x.parent === a.address && x.status === "working")) ? "done" : null;
     const pageTab = page => h_flex().id(`page-${page.id}`).h(TAB_HEIGHT).px(compact ? 8 : 11).gap(7).rounded_t(9).items_center().flex_none()
       .text_size(12.5).text_color(t.muted).cursor_pointer().hover(s => s.bg(t.hover))
       .accessibility_label(page.name).tooltip(`${page.name} · right-click to unpin`)
