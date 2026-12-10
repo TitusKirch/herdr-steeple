@@ -1,5 +1,8 @@
 // Stand-ins for Herdr's modules, so a view can be built outside Herdr. Every element method
 // returns the element; `when` runs its branch, so the code behind it runs too.
+// Herdr takes only theme colors or #rgb, #rrggbb and #rrggbbaa: anything else breaks the view.
+const COLORS = new Set(['bg', 'text_color', 'border_color']);
+const HEX = /^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
 const element = () => {
   const el = new Proxy(() => el, {
     get: (_, name) =>
@@ -7,7 +10,13 @@ const element = () => {
         ? (yes, then) => (yes ? then(el) : el)
         : name === 'then'
           ? undefined
-          : () => el
+          : COLORS.has(name)
+            ? (color) => {
+                if (typeof color === 'string' && !HEX.test(color))
+                  throw new Error(`${String(name)}: ${color} is not a color`);
+                return el;
+              }
+            : () => el
   });
   return el;
 };

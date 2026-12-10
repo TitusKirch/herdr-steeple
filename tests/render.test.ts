@@ -8,12 +8,20 @@ const load = (path: string) => import(path);
 const { inboxPage, overview } = await load('../mods/steeple/overview.js');
 const { inboxKey } = await load('../mods/steeple/inbox.js');
 const { statusRow } = await load('../mods/steeple/status.js');
-const { store } = await load('../mods/steeple/store.js');
+const { answer, endedSession, sessionList, store, withSpans } = await load(
+  '../mods/steeple/store.js'
+);
+const { sessionsPage } = await load('../mods/steeple/sessions.js');
+const { markSeen, shownStatus, unmarkSeen } = await load(
+  '../mods/steeple/stage.js'
+);
 const { setShared, state } = await load('herdr');
 const {
   agentsByMachine,
   answerStart,
+  choices,
   counts,
+  keysFor,
   inbox,
   screenText,
   steadyText,
@@ -76,6 +84,17 @@ const agent = (address: string, status: string, space: string) => ({
   seq: 1
 });
 
+const PERMISSION = [
+  ' Bash command',
+  '   pnpm test --filter auth',
+  '',
+  ' Do you want to proceed?',
+  ' ❯ 1. Yes',
+  "   2. Yes, and don't ask again for pnpm test commands in ~/app",
+  '   3. No, and tell Claude what to do differently (esc)',
+  ''
+].join('\n');
+
 test('Overview and the status row build for every range and every view', async () => {
   store.providers.set('codex', provider(true));
   store.providers.set('claude', provider(false));
@@ -93,7 +112,8 @@ test('Overview and the status row build for every range and every view', async (
     agent('t1', 'blocked', 'a'),
     agent('other/t2', 'done', 'b'),
     agent('t3', 'working', 'a'),
-    agent('t4', 'idle', 'b')
+    agent('t4', 'idle', 'b'),
+    { ...agent('t8', 'idle', 'a'), since: now - 3 * HOUR }
   ];
   state.terminals = [
     { address: 't5', parent: 't3', status: 'working', state: 'live' },
@@ -106,8 +126,7 @@ test('Overview and the status row build for every range and every view', async (
       name: 'w2'
     }
   ];
-  state.screen =
-    'Bash command\n  rm -rf build\n\nDo you want to proceed?\n❯ 1. Yes  2. No\n────\n';
+  state.screen = PERMISSION;
   const view: Record<string, unknown> = {
     width: 2300,
     focus: null,
@@ -141,6 +160,7 @@ test('Overview and the status row build for every range and every view', async (
       setShared('steeple.view', kind);
       assert.doesNotThrow(() => overview(view), `${id} ${kind}`);
       assert.doesNotThrow(() => inboxPage(view), `inbox ${kind}`);
+      assert.doesNotThrow(() => sessionsPage(view), `history ${kind}`);
       // Hovering a moment: the readings and the second line look it up.
       assert.doesNotThrow(() =>
         overview({
@@ -154,6 +174,9 @@ test('Overview and the status row build for every range and every view', async (
       );
     }
   assert.doesNotThrow(() => statusRow({ width: 1600 }));
+  // Asking before closing, and before allowing for good, builds too.
+  assert.doesNotThrow(() => inboxPage({ ...view, confirm: 'close idle' }));
+  assert.doesNotThrow(() => inboxPage({ ...view, confirm: 'close t8' }));
   // Pointing at an agent in the compact list shows its screen.
   setShared('steeple.view', 'compact');
   assert.doesNotThrow(() => overview({ ...view, pointed: 'other/t2' }));
@@ -230,12 +253,13 @@ test('sub-agents count under the agent that started them, and one waiting needs 
   const groups = inbox(byMachine);
   // Idle itself, but its sub-agent works: the two of them are working.
   assert.equal(groups.working[0].address, 't3');
-  // Sub-agents count like any other agent: t3, t4, t5, t6 and t7.
+  // Sub-agents count like any other agent: t3, t4, t5, t6 and t7. t3 waits for t5, so it counts
+  // as working, as the inbox lists it.
   assert.deepEqual(counts([...byMachine.values()].flat()), {
     blocked: 1,
-    working: 1,
+    working: 2,
     done: 0,
-    idle: 3
+    idle: 2
   });
   assert.equal(groups.working[0].subs.length, 3);
   assert.equal(subagentText(groups.working[0].subs), '3 sub-agents, 1 working');
@@ -292,6 +316,22 @@ test('j and k walk the inbox, enter opens', () => {
   assert.deepEqual(opened, ['a']);
 });
 
+test('a digit answers the selected agent, and only one with a question', () => {
+  const picked: number[] = [];
+  const view: Record<string, unknown> = {
+    order: [
+      { address: 'a', open: () => {}, answer: (n: number) => picked.push(n) },
+      { address: 'b', open: () => {}, answer: null }
+    ],
+    selected: 'a'
+  };
+  const cx = { notify: () => {} };
+  assert.ok(inboxKey(view, { key: '2' }, cx));
+  assert.deepEqual(picked, [2]);
+  view.selected = 'b';
+  assert.equal(inboxKey(view, { key: '1' }, cx), false);
+});
+
 test('pinned pages stay as tabs in the row above them, and unpin again', async () => {
   const { topBar } = await load('../mods/steeple/bar.js');
   const { pinned, togglePin } = await load('../mods/steeple/stage.js');
@@ -310,4 +350,126 @@ test('pinned pages stay as tabs in the row above them, and unpin again', async (
     ['overview']
   );
   togglePin('overview');
+});
+
+test('a waiting menu is read as choices, a question or a permission alike', () => {
+  const allow = choices(PERMISSION);
+  assert.equal(allow.at, 0);
+  assert.deepEqual(
+    allow.options.map((o: { always: boolean }) => o.always),
+    [false, true, false]
+  );
+  assert.equal(
+    allow.options[2].label,
+    'No, and tell Claude what to do differently'
+  );
+  assert.deepEqual(keysFor(allow, 3), ['down', 'down', 'enter']);
+  assert.deepEqual(keysFor(allow, 1), ['enter']);
+
+  const question = choices(
+    [
+      'Earlier: 1. a list the agent wrote',
+      '2. its second item',
+      '',
+      ' Which way?',
+      '',
+      '   1. Keep it (Recommended)',
+      '      Nothing changes.',
+      ' ❯ 2. Drop it',
+      '      It goes away.',
+      '   3. Type something.',
+      'Enter to select · ↑/↓ to navigate · Esc to cancel'
+    ].join('\n')
+  );
+  assert.equal(question.at, 1);
+  assert.equal(question.options.length, 3);
+  assert.ok(question.options[0].recommended);
+  assert.ok(question.options[2].typing);
+  assert.deepEqual(keysFor(question, 1), ['up', 'enter']);
+
+  // Picking several, or no cursor to count from: the terminal answers those.
+  assert.equal(choices('❯ 1. [ ] One\n  2. [ ] Two'), null);
+  assert.equal(choices('  1. One\n  2. Two'), null);
+  assert.equal(choices('Nothing to choose here.'), null);
+});
+
+test('an answer goes out only while the same menu is on screen', async () => {
+  const menu = choices(PERMISSION);
+  state.screen = PERMISSION;
+  assert.equal(await answer({ address: 't1' }, menu, 1), 'Sent 1.');
+  state.screen = PERMISSION.replace('pnpm test', 'rm -rf build');
+  assert.match(await answer({ address: 't1' }, menu, 1), /changed/);
+  state.screen = '';
+});
+
+test('finished agents marked seen read as idle until their next turn', () => {
+  state.spaces = [{ id: 'a', machine: null }];
+  state.agents = [agent('t1', 'done', 'a'), agent('t2', 'done', 'a')];
+  state.terminals = [
+    { address: 't1', status: 'done', state: 'live', turn: 4 },
+    { address: 't2', status: 'done', state: 'live', turn: 9 }
+  ];
+  const shown = () =>
+    agentsByMachine()
+      .get(null)
+      .map((a: { status: string }) => a.status)
+      .sort();
+  markSeen([state.agents[0]]);
+  assert.deepEqual(shown(), ['done', 'idle']);
+  // Its next turn ends: it shows again.
+  state.terminals = [
+    { address: 't1', status: 'done', state: 'live', turn: 5 },
+    { address: 't2', status: 'done', state: 'live', turn: 9 }
+  ];
+  assert.equal(shownStatus(state.agents[0]), 'done');
+  markSeen(state.agents);
+  assert.deepEqual(shown(), ['idle', 'idle']);
+  unmarkSeen(state.agents);
+  assert.deepEqual(shown(), ['done', 'done']);
+  state.agents = [];
+  state.terminals = [];
+  state.spaces = [];
+});
+
+test('a session keeps its stretches of work and its turns for the history', () => {
+  const start = now - 10 * HOUR;
+  const ended = endedSession(
+    {
+      start,
+      last: start + 6 * HOUR,
+      spans: [
+        [start, start + 2 * HOUR],
+        [start + 3 * HOUR, start + 6 * HOUR]
+      ]
+    },
+    [{ at: start + HOUR }, { at: start + 4 * HOUR }, { at: start + 7 * HOUR }]
+  );
+  assert.equal(ended.turns, 2);
+  assert.equal(ended.end, start + 6 * HOUR);
+  store.sessions = [ended];
+  store.activity = { start: now - HOUR, last: now - MINUTE };
+  const list = sessionList(now);
+  assert.equal(list.length, 2);
+  assert.ok(list[0].now);
+  assert.equal(list[1].start, start);
+  assert.doesNotThrow(() => sessionsPage({ width: 900 }));
+  store.sessions = [];
+});
+
+test('a session begun before its stretches were noted counts as worked until the first one', () => {
+  const start = now - 5 * HOUR;
+  const fixed = withSpans({
+    start,
+    last: now,
+    spans: [
+      [start, start],
+      [now - HOUR, now - 40 * MINUTE],
+      [now - 10 * MINUTE, now]
+    ]
+  });
+  assert.deepEqual(fixed.spans, [
+    [start, now - 40 * MINUTE],
+    [now - 10 * MINUTE, now]
+  ]);
+  assert.deepEqual(withSpans({ start, last: now }).spans, [[start, now]]);
 });
