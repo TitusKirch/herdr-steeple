@@ -7,6 +7,6 @@ Why a copy: a layout can use a shipped mod but not change it, and one mod can't 
 What differs from the original:
 
 - `stage.js` is new, the same file as in `steeple` and `steeple-side`. It shows Steeple's pages and keeps which are pinned.
-- `main.js` puts the pinned pages before the terminals' tabs. A click shows the page, a right-click unpins it. Its own popup opens `steeple-tabs` instead of `sheet-tabs`.
+- `main.js` puts the pinned pages before the terminals' tabs. A click shows the page, a right-click unpins it. The Inbox tab's dot leaves out finished agents marked seen. Its own popup opens `steeple-tabs` instead of `sheet-tabs`.
 
 To take over a newer version, copy `~/.config/herdr-app/mods/sheet-tabs` from a fresh Herdr and make these changes again.

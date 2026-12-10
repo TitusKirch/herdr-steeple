@@ -6,9 +6,9 @@ Why a copy: a layout can use a shipped mod but not change it, and one mod can't 
 
 What differs from the original:
 
-- `stage.js` is new. It shows Overview, the Inbox or the terminals, and keeps which pages are pinned to the tab row.
-- `main.js` has the Overview and Inbox rows (`part: "nav"`): the Inbox with what waits and what finished, both with a pin on hover. `inbox.svg` and `pin.svg` are new.
-- `spaces.js`, `agents.js` and `menus.js` select through `go()` from `stage.js`, and highlight nothing while Overview is shown.
+- `stage.js` is new. It shows Steeple's pages or the terminals, keeps which pages are pinned to the tab row, and which finished agents were marked seen.
+- `main.js` has the Dashboard rows Overview, Inbox and History (`part: "nav"`), each with a pin on hover. The Inbox says what waits and what finished; narrow, a dot on its icon does. `inbox.svg`, `history.svg` and `pin.svg` are new.
+- `spaces.js`, `agents.js` and `menus.js` select through `go()` from `stage.js`, and highlight nothing while Overview is shown. `agents.js` shows a finished agent marked seen as idle.
 - Its own popups open `steeple-side` instead of `sheet-side`.
 
 To take over a newer version, copy `~/.config/herdr-app/mods/sheet-side` from a fresh Herdr and make these changes again.
