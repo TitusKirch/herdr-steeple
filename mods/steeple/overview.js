@@ -636,12 +636,14 @@ function ceiling(n) {
 }
 
 // In the long window's graph, as a second line, the credits: spent once a limit is used up. Drawn
-// as a share of the most there were in that time. Shown while a limit is used up, or if some went.
+// as a share of the most there were in that time. Shown while a limit is used up, or if some went
+// within that time: what went before it began, in the week before a reset, is not this week's.
 function credits(ctx, p, l) {
   const c = p.credits;
   if (!c || !l.points.length) return null;
   const usedUp = p.windows.some((w) => !w.over && w.used >= 100);
-  if (!usedUp && !c.spentSince(l.from)) return null;
+  const first = c.readings.find((r) => r.at >= l.from);
+  if (!usedUp && !(first && first.balance > c.balance)) return null;
   const before = c.readings.findLast((r) => r.at <= l.from);
   const shown = [
     ...(before ? [{ at: l.from, balance: before.balance }] : []),
@@ -667,8 +669,9 @@ function credits(ctx, p, l) {
       value: y(r.balance),
       shown: r.balance
     })),
+    // Credits only go while a limit is used up: with room in the limits, no pace ahead.
     ahead:
-      c.perDay > 0 && l.to > ctx.now
+      usedUp && c.perDay > 0 && l.to > ctx.now
         ? {
             from: { x: x(ctx.now), value: y(c.balance) },
             to:
@@ -682,8 +685,9 @@ function credits(ctx, p, l) {
           }
         : null,
     balance: c.balance,
-    note:
-      c.perDay > 0
+    note: !usedUp
+      ? 'not spent while the limits have room'
+      : c.perDay > 0
         ? `−${amount(c.perDay)} a day`
         : 'no net drop in the last day'
   };
