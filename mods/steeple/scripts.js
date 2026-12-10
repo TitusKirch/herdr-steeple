@@ -48,20 +48,37 @@ done | awk -F';' -v now="$(date +%s)" '
 
 // Both limit scripts print "<time> <window in minutes> <used %> <reset epoch>". Inside a window use
 // only grows, so anything but a new high (parallel sessions repeat old numbers) is dropped here.
-const NEW_HIGHS = `awk '{ key = $2 " " int($4 / 600) } !(key in top) || $3 > top[key] { top[key] = $3; print }'`;
+// Credit lines ("<time> credits <balance>"): parallel sessions report slightly different balances,
+// so only the lowest of every 10 minutes is kept.
+const NEW_HIGHS = `awk '
+  $2 == "credits" {
+    slot = substr($1, 1, 15)
+    if (slot != was) { if (was != "") print at, "credits", low; was = slot; low = $3; at = $1 }
+    else if ($3 + 0 < low + 0) { low = $3; at = $1 }
+    next
+  }
+  { key = $2 " " int($4 / 600) } !(key in top) || $3 > top[key] { top[key] = $3; print }
+  END { if (was != "") print at, "credits", low }
+'`;
 
-// Codex writes its limits with a timestamp into every session file. $1: how many minutes back.
+// Every change, drops too: Claude can reset a limit early and keep its reset time.
+const CHANGES = `awk '{ key = $2 " " $4 } $3 != last[key] { last[key] = $3; print }'`;
+
+// Codex writes its limits, and the credits left once they are used up, with a timestamp into every
+// session file. $1: how many minutes back.
 export const CODEX = `
 dir="\${CODEX_HOME:-$HOME/.codex}"
 [ -d "$dir" ] || exit 0
 echo present
 [ -d "$dir/sessions" ] || exit 0
 find "$dir/sessions" -name '*.jsonl' -mmin "-$1" -exec grep -hF '"rate_limits":{' {} + 2>/dev/null |
-  sed -nE 's/^\\{"timestamp":"([^"]+)".*"rate_limits":\\{("limit_id":"codex",)?("limit_name":[^,]*,)?"primary":(\\{[^}]*\\}|null),"secondary":(\\{[^}]*\\}|null).*/\\1 \\4 \\5/p' |
+  sed -nE -e h -e 's/^\\{"timestamp":"([^"]+)".*"rate_limits":\\{("limit_id":"codex",)?("limit_name":[^,]*,)?"primary":(\\{[^}]*\\}|null),"secondary":(\\{[^}]*\\}|null).*/\\1 \\4 \\5/p' \\
+    -e g -e 's/^\\{"timestamp":"([^"]+)".*"rate_limits":\\{.*"credits":\\{"has_credits":true,"unlimited":false,"balance":"?([0-9.]+)"?.*/\\1 credits \\2/p' |
   sort | awk '
     function field(json, name) { return match(json, "\\"" name "\\":[0-9.]+") ? substr(json, RSTART + length(name) + 3, RLENGTH - length(name) - 3) : "" }
+    $2 == "credits" { print; next }
     { for (i = 2; i <= 3; i++) if ($i != "null") print $1, field($i, "window_minutes"), field($i, "used_percent"), field($i, "resets_at") }
-  ' | awk 'NF == 4' | ${NEW_HIGHS}
+  ' | awk 'NF == 4 || $2 == "credits"' | ${NEW_HIGHS}
 `;
 
 // Claude Code only tells its status line. Steeple's recorder keeps what it said.
@@ -72,7 +89,7 @@ echo present
 [ -f "$HOME/.local/share/steeple/claude-statusline.sh" ] && echo recording
 file="\${XDG_STATE_HOME:-$HOME/.local/state}/steeple/claude-limits"
 [ -f "$file" ] || exit 0
-tail -n 8000 "$file" | awk 'NF == 5 { if ($2 != "-" && $3 != "-") print $1, 300, $2, $3; if ($4 != "-" && $5 != "-") print $1, 10080, $4, $5 }' | ${NEW_HIGHS}
+tail -n 8000 "$file" | awk 'NF == 5 { if ($2 != "-" && $3 != "-") print $1, 300, $2, $3; if ($4 != "-" && $5 != "-") print $1, 10080, $4, $5 }' | ${CHANGES}
 `;
 
 // The status line command itself: "<epoch> <5h used> <5h reset> <week used> <week reset>".
