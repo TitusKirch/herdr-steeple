@@ -649,9 +649,9 @@ function credits(ctx, p, l) {
   ];
   if (shown.at(-1).at < ctx.now)
     shown.push({ at: ctx.now, balance: c.balance });
-  const most = ceiling(
-      Math.max(...c.readings.map((r) => r.balance), c.balance)
-    ),
+  // Scaled to what there was in the time shown: against the most there ever were, a balance
+  // running low would lie flat on the floor.
+  const most = ceiling(Math.max(...shown.map((r) => r.balance), c.balance)),
     x = (time) => (time - l.from) / (l.to - l.from),
     y = (balance) => (100 * balance) / most;
   const reset = p.windows.findLast((w) => !isShort(w))?.reset ?? l.to,
@@ -1005,6 +1005,8 @@ function compactCards(ctx, providers) {
     const ahead = pace(p, now),
       long = p.windows.findLast((w) => !isShort(w));
     const l = long && limit(ctx, p, long);
+    // A used-up week says nothing more; the credits it runs on now do.
+    const c = l && long.used >= 100 ? credits(ctx, p, l) : null;
     return small(`compact-${p.id}`)
       .child(
         title(
@@ -1047,7 +1049,10 @@ function compactCards(ctx, providers) {
                 )
               )
           )
-          .when(Boolean(l?.points.length), (el) =>
+          .when(Boolean(c?.points.length), (el) =>
+            el.child(live(ctx, { ...c, height: 30, fill: '14' }))
+          )
+          .when(!c && Boolean(l?.points.length), (el) =>
             el.child(
               live(ctx, { ...l, height: 30, color: t.accent, fill: '14' })
             )
