@@ -636,14 +636,11 @@ function ceiling(n) {
 }
 
 // In the long window's graph, as a second line, the credits: spent once a limit is used up. Drawn
-// as a share of the most there were in that time. Shown while a limit is used up, or if some went
-// within that time: what went before it began, in the week before a reset, is not this week's.
+// as a share of the most there were in that time, always, as long as there are any.
 function credits(ctx, p, l) {
   const c = p.credits;
   if (!c || !l.points.length) return null;
   const usedUp = p.windows.some((w) => !w.over && w.used >= 100);
-  const first = c.readings.find((r) => r.at >= l.from);
-  if (!usedUp && !(first && first.balance > c.balance)) return null;
   const before = c.readings.findLast((r) => r.at <= l.from);
   const shown = [
     ...(before ? [{ at: l.from, balance: before.balance }] : []),
