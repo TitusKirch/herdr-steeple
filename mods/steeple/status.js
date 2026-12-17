@@ -5,7 +5,7 @@ import { showOverview } from './stage.js';
 import { machineList, providerList } from './store.js';
 import { agentsByMachine, counts, pace } from './data.js';
 import { amount, windowName } from './limits.js';
-import { dayTime, clock, DAY } from './time.js';
+import { until } from './time.js';
 import { HIGH, glyph, mark, percent, programIcon, tone } from './ui.js';
 
 const metrics = (m) =>
@@ -159,9 +159,7 @@ export function statusRow(view) {
         el.child(
           div()
             .text_color(t.muted)
-            .child(
-              `resets ${longest.reset - now < DAY ? clock(longest.reset) : dayTime(longest.reset)}`
-            )
+            .child(`resets ${until(longest.reset, now)}`)
         )
       );
   };

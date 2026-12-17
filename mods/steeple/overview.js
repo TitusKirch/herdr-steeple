@@ -23,6 +23,7 @@ import {
   date,
   dayTime,
   moment,
+  until,
   weekday
 } from './time.js';
 import {
@@ -370,7 +371,7 @@ function sessionCard(ctx, providers) {
       value: `${Math.round(used)}%`,
       unit: `of the ${window}`,
       note: long
-        ? `${Math.round(100 - long.used)}% left until ${dayTime(long.reset)}`
+        ? `${Math.round(100 - long.used)}% left until ${until(long.reset, now)}`
         : '',
       // What went before the session, then what the session took, of the whole window.
       bar: long
@@ -506,7 +507,7 @@ function workOutPast(ctx, p, w, id) {
     left: date(from),
     right: w.over
       ? 'starts with the next message'
-      : `now, resets ${at(w.reset, w.span)}`
+      : `now, resets ${until(w.reset, ctx.now)}`
   };
 }
 
@@ -589,7 +590,7 @@ function limit(ctx, p, w) {
           : '',
       scale: ['100%', '0'],
       left: at(from, range.span),
-      right: `now, resets ${at(w.reset, w.span)}`
+      right: `now, resets ${until(w.reset, ctx.now)}`
     };
   }
   const x = (time) => (time - w.start) / w.span,
@@ -622,7 +623,7 @@ function limit(ctx, p, w) {
     now: x(ctx.now) < 0.995 ? x(ctx.now) : null,
     scale: ['100%', '0'],
     left: at(w.start, w.span),
-    right: `resets ${at(w.reset, w.span)}`
+    right: `resets ${until(w.reset, ctx.now)}`
   };
 }
 
@@ -1010,7 +1011,11 @@ function compactCards(ctx, providers) {
     const c = l && long.used >= 100 ? credits(ctx, p, l) : null;
     return small(`compact-${p.id}`)
       .child(
-        title(programIcon(t, p.program ?? p, 14), p.name, paceText(t, ahead))
+        title(
+          programIcon(t, p.program ?? p, 14),
+          p.name,
+          paceText(t, ahead, now)
+        )
       )
       .when(Boolean(long), (el) =>
         el
@@ -1298,7 +1303,7 @@ function providerCard(ctx, p, columns) {
         )
       )
       .child(div().flex_1())
-      .when(Boolean(ahead), (el) => el.child(paceText(t, ahead)))
+      .when(Boolean(ahead), (el) => el.child(paceText(t, ahead, now)))
   );
   if (!p.windows.length)
     return box.child(
@@ -1445,7 +1450,7 @@ function creditLine(ctx, c) {
 }
 
 // Where a limit is heading, a warning in its color, and when it resets beside it in grey.
-function paceText(t, ahead) {
+function paceText(t, ahead, now) {
   return h_flex()
     .gap(6)
     .flex_none()
@@ -1460,7 +1465,7 @@ function paceText(t, ahead) {
       el.child(
         div()
           .text_color(t.muted)
-          .child(`resets ${dayTime(ahead.resets)}`)
+          .child(`resets ${until(ahead.resets, now)}`)
       )
     );
 }

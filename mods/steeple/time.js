@@ -52,6 +52,16 @@ const partOfDay = (at) => {
 const sameDay = (a, b) =>
   new Date(a).toDateString() === new Date(b).toDateString();
 
+/** A time ahead: "09:00" today, "tomorrow 09:00", "Tue 09:00" within the week, else the date. */
+export const until = (at, now) =>
+  sameDay(at, now)
+    ? clock(at)
+    : sameDay(at, now + DAY)
+      ? `tomorrow ${clock(at)}`
+      : at - now < 7 * DAY
+        ? dayTime(at)
+        : `${date(at)} ${clock(at)}`;
+
 /** A moment as precisely as the stretch of time around it needs. */
 export const moment = (at, span) =>
   span <= DAY ? clock(at) : span <= 8 * DAY ? dayTime(at) : date(at);

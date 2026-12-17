@@ -31,6 +31,7 @@ import {
   withLive
 } from '../mods/steeple/metrics.js';
 import * as scripts from '../mods/steeple/scripts.js';
+import { until } from '../mods/steeple/time.js';
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -438,4 +439,13 @@ test('what a session used, across an early reset', () => {
   ];
   // From 50 to 70 before the reset, then 0 to 12 after it.
   assert.equal(usedIn(readings, 10080, now - 5 * HOUR, now), 32);
+});
+
+test('a reset time names its day once it is not today', () => {
+  const now = new Date(2026, 11, 17, 22, 0).getTime();
+  const at = (d: number, h: number) => new Date(2026, 11, d, h, 0).getTime();
+  assert.equal(until(at(17, 23), now), '23:00');
+  assert.equal(until(at(18, 9), now), 'tomorrow 09:00');
+  assert.equal(until(at(22, 0), now), 'Tue 00:00');
+  assert.equal(until(at(30, 9), now), '30 Dec 09:00');
 });
