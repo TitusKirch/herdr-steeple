@@ -3,11 +3,12 @@
   "release-type": "node",
   "include-component-in-tag": false,
   "include-v-in-tag": true,
+  "release-as": "0.1.0",
   "bump-minor-pre-major": true,
   "bump-patch-for-minor-pre-major": false,
   "packages": {
     ".": {
-      "package-name": "scaffold",
+      "package-name": "herdr-steeple",
       "changelog-path": "CHANGELOG.md"
     }
   }
