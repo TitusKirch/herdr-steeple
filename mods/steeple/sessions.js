@@ -1,36 +1,38 @@
 import { div } from 'gpui-kit';
 import { h_flex, v_flex } from 'gpui-base';
 import { theme } from 'herdr';
-import { amount, isShort, usedIn } from './limits.js';
-import { page } from './overview.js';
-import { PAUSE, providerList, sessionList } from './store.js';
+import { amount, sessionUsage } from './limits.js';
+import {
+  caption,
+  page,
+  pageHeader,
+  pageWidth,
+  refreshButton
+} from './components.js';
+import {
+  machineList,
+  PAUSE,
+  providerList,
+  requestHistory,
+  sessionList,
+  store,
+  tokenSnapshot
+} from './store.js';
+import {
+  historyTotals,
+  tokenHead,
+  tokenAmounts,
+  coverage,
+  currency,
+  currencyToggle,
+  modelTable
+} from './token-ui.js';
 import { DAY, HOUR, MINUTE, clock, date, weekday } from './time.js';
 import { programIcon } from './ui.js';
 
 // Each row's day runs from 6 in the morning to 6 the next: a late session stays on its day.
 const DAY_STARTS = 6;
 const AXIS = [6, 12, 18, 0, 6];
-
-// What a session used of each subscription: ended ones are worked out once, the current one
-// once a minute.
-const used = new Map();
-function usage(providers, s, now) {
-  const key = `${s.start} ${s.now ? Math.floor(now / MINUTE) : s.end}`;
-  const had = used.get(s.start);
-  if (had?.key === key && had.providers === providers.length) return had.use;
-  const use = providers
-    .map((p) => {
-      const long = p.windows.findLast((w) => !isShort(w));
-      return {
-        p,
-        percent: long ? usedIn(p.readings, long.minutes, s.start, s.end) : 0,
-        credits: p.credits?.usedSince?.(s.start, s.end) ?? 0
-      };
-    })
-    .filter((u) => u.percent >= 1 || u.credits >= 1);
-  used.set(s.start, { key, providers: providers.length, use });
-  return use;
-}
 
 const dayStart = (at) => {
   const d = new Date(at);
@@ -78,17 +80,15 @@ function timeline(t, s) {
     );
 }
 
-function row(t, s, providers, now) {
+function row(ctx, s, part) {
+  const { t, now, providers, view, unit, wide, narrow } = ctx;
   const took = s.end - s.start;
   const worked = s.spans.reduce((sum, [a, b]) => sum + (b - a), 0);
-  return h_flex()
-    .id(`session-${s.start}`)
-    .min_h(46)
-    .py(8)
+  const open = view.tokenSession === s.start && Boolean(part?.models.size);
+  const line = h_flex()
     .gap(16)
     .items_center()
-    .border_b(1)
-    .border_color(t.border)
+    .min_h(32)
     .child(
       v_flex()
         .w(150)
@@ -109,7 +109,8 @@ function row(t, s, providers, now) {
             .child(`${clock(s.start)} – ${s.now ? 'now' : clock(s.end)}`)
         )
     )
-    .child(timeline(t, s))
+    .when(!narrow, (el) => el.child(timeline(t, s)))
+    .when(narrow, (el) => el.child(div().flex_1()))
     .child(
       v_flex()
         .w(76)
@@ -133,29 +134,67 @@ function row(t, s, providers, now) {
         .text_size(12.5)
         .text_color(t.muted)
         .child(`${s.turns} turn${s.turns === 1 ? '' : 's'}`)
-    )
-    .child(
-      h_flex()
-        .w(190)
-        .flex_none()
-        .gap(12)
-        .justify_end()
-        .text_size(12.5)
-        .children(
-          usage(providers, s, now).map(({ p, percent, credits }) =>
-            h_flex()
-              .gap(5)
-              .items_center()
-              .whitespace_nowrap()
-              .child(programIcon(t, p.program ?? p, 13))
-              .child(
-                credits >= 1
-                  ? `${amount(credits)} credits`
-                  : `+${Math.round(percent)}%`
-              )
-          )
+    );
+  const limits = h_flex()
+    .w(narrow ? 140 : 190)
+    .flex_none()
+    .gap(12)
+    .justify_end()
+    .text_size(12.5)
+    .children(
+      sessionUsage(providers, s.start, s.end)
+        .filter(({ used, spent }) => used >= 1 || spent >= 1)
+        .map(({ p, used, spent }) =>
+          h_flex()
+            .gap(5)
+            .items_center()
+            .whitespace_nowrap()
+            .child(programIcon(t, p.program ?? p, 13))
+            .child(
+              spent >= 1 ? `${amount(spent)} credits` : `+${Math.round(used)}%`
+            )
         )
     );
+  const numbers = h_flex()
+    .gap(6)
+    .flex_none()
+    .items_center()
+    .text_size(12.5)
+    .child(
+      div()
+        .w(10)
+        .text_color(t.muted)
+        .child(part?.models.size ? (open ? '▾' : '▸') : '')
+    )
+    .child(tokenAmounts(t, part?.all, unit));
+  const stats = (
+    ctx.width < 400 ? v_flex().items_end() : h_flex().items_center()
+  )
+    .gap(ctx.width < 400 ? 6 : 16)
+    .justify_between()
+    .child(limits)
+    .child(numbers);
+  return v_flex()
+    .id(`session-${s.start}`)
+    .py(8)
+    .gap(6)
+    .flex_none()
+    .border_b(1)
+    .border_color(t.border)
+    .when(Boolean(part?.models.size), (el) =>
+      el
+        .cursor_pointer()
+        .hover((s) => s.bg(t.hover))
+        .tooltip(open ? 'Hide models' : 'Show tokens and estimate by model')
+        .on_click((_e, cx) => {
+          view.tokenSession = open ? null : s.start;
+          cx.notify();
+        })
+    )
+    .child(wide ? line.child(stats) : line)
+    .when(narrow, (el) => el.child(h_flex().child(timeline(t, s))))
+    .when(!wide, (el) => el.child(stats))
+    .when(open, (el) => el.child(modelTable(t, part, unit, ctx.width)));
 }
 
 /** The sessions of the last 30 days, one row each, the one going on now first. */
@@ -164,30 +203,32 @@ export function sessionsPage(view) {
     now = Date.now();
   const list = sessionList(now),
     providers = providerList(now);
+  const unit = currency();
+  const width = pageWidth(view);
+  const wide = width >= 930,
+    narrow = width < 670;
+  const ctx = { t, now, providers, view, unit, wide, narrow, width };
+  const query = store.historyQuery;
+  const summary = query?.rows.has(list[0]?.start)
+    ? tokenSnapshot(view, 'sessionTokens', machineList(), query)
+    : null;
   const week = list.filter((s) => s.end > now - 7 * DAY);
   const total = week.reduce((sum, s) => sum + (s.end - s.start), 0);
-  const head = h_flex()
-    .h(36)
-    .gap(12)
-    .items_center()
-    .flex_none()
+  const subtitle = week.length
+    ? `${week.length} session${week.length === 1 ? '' : 's'}, ${length(total)} in 7 days`
+    : 'the sessions of the last 30 days';
+  const head = pageHeader(t, 'History', subtitle)
+    .child(currencyToggle(t))
     .child(
-      h_flex()
-        .flex_1()
-        .min_w(0)
-        .gap(10)
-        .items_baseline()
-        .child(div().text_size(20).font_semibold().child('History'))
-        .child(
-          div()
-            .text_size(12.5)
-            .text_color(t.muted)
-            .child(
-              week.length
-                ? `${week.length} session${week.length === 1 ? '' : 's'}, ${length(total)} in 7 days`
-                : 'the sessions of the last 30 days'
-            )
-        )
+      refreshButton(
+        t,
+        'refresh-history',
+        Boolean(summary?.pending),
+        (_e, cx) => {
+          requestHistory();
+          cx.notify();
+        }
+      )
     );
   const axis = h_flex()
     .h(20)
@@ -195,7 +236,7 @@ export function sessionsPage(view) {
     .items_center()
     .text_size(11.5)
     .text_color(t.dim)
-    .child(div().w(150).flex_none())
+    .when(!narrow, (el) => el.child(div().w(150).flex_none()))
     .child(
       h_flex()
         .flex_1()
@@ -203,15 +244,31 @@ export function sessionsPage(view) {
         .justify_between()
         .children(AXIS.map((h) => div().child(String(h))))
     )
-    .child(
-      div()
-        .w(76 + 70 + 190 + 32)
-        .flex_none()
-    );
-  const rows = list.map((s) => row(t, s, providers, now));
+    .when(!narrow, (el) =>
+      el.child(
+        div()
+          .w(76 + 70 + 16 + (wide ? 190 + 16 : 0))
+          .flex_none()
+      )
+    )
+    .when(wide, (el) => el.child(tokenHead(unit).ml(16)));
+  const rows = list.map((s) =>
+    row(
+      ctx,
+      s,
+      summary?.included ? summary.days[query.rows.get(s.start)] : null
+    )
+  );
+  const note = (text) => caption(t, text);
   return page(view, t, head, [
+    note(
+      summary
+        ? `${coverage(summary)} · ${clock(query.at)} · Click a session for model totals`
+        : 'Reading local logs…'
+    ),
     axis,
     ...rows,
+    ...(summary?.included ? [historyTotals(t, summary, unit, width)] : []),
     ...(list.length < 2
       ? [
           div()

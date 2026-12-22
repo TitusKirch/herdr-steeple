@@ -9,7 +9,7 @@ import {
   SETUP_CLAUDE,
   SETUP_SYSSTAT
 } from './scripts.js';
-import { button, segmented } from './ui.js';
+import { button, segmented } from './components.js';
 
 const close = () => closeOverlay(props().overlay);
 const COMMAND = 'sh ~/.local/share/steeple/claude-statusline.sh';
@@ -28,7 +28,7 @@ function frame(t, title, text, rows, buttons) {
     .child(h_flex().pt(4).gap(8).justify_end().children(buttons));
 }
 const row = (label, control) =>
-  h_flex().h(28).items_center().justify_between().child(label).child(control);
+  h_flex().items_center().justify_between().child(label).child(control);
 
 const ALL = '*';
 function machineRow(t, view, all = false) {
@@ -101,7 +101,7 @@ export function historyDialog(view) {
             argv: ['sh', '-c', SETUP_SYSSTAT, 'sh', String(view.days)]
           });
         },
-        true
+        { primary: true }
       )
     ]
   );
@@ -146,7 +146,7 @@ export function claudeDialog(view) {
             view.failed = failed.join('\n');
             cx.notify();
           }),
-        true
+        { primary: true }
       )
     ]
   );

@@ -1,3 +1,4 @@
+import { iconButton } from './components.js';
 import { div, svg } from 'gpui-kit';
 import { h_flex } from 'gpui-base';
 import {
@@ -146,20 +147,7 @@ export function topBar(page = 'overview') {
       .on_click(() => run(command))
       .child(svg(`mods/tabs/win-${icon}.svg`).size(windows ? 16 : 14));
   const plain = (id, icon, label, action) =>
-    h_flex()
-      .id(id)
-      .size(28)
-      .flex_none()
-      .items_center()
-      .justify_center()
-      .rounded(6)
-      .text_color(t.muted)
-      .hover((s) => s.bg(t.hover).text_color(t.foreground))
-      .accessibility_label(label)
-      .tooltip(label)
-      .on_mouse_down('left', stop)
-      .on_click(action)
-      .child(glyph(icon, 15));
+    iconButton(t, id, glyph(icon, 15), label, action).size(28);
   return h_flex()
     .id('steeple-bar')
     .size_full()

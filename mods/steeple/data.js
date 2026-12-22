@@ -140,8 +140,18 @@ export function subagentText(subs) {
 // The app's frame around what an agent says: borders, the prompt, hints and status lines.
 const CHROME =
   /^[\s─━═│┃╭╮╰╯┌┐└┘├┤▔▁]*$|auto mode|shift\+tab|esc to |for shortcuts|\/restart|Update installed|^\s*[❯›>]\s*$|new task\? |until auto-compact|^\s*[-–—_=*]{3,}\s*$|^\s*⏵|^\s*∷|· \/[~\w]|for agents/;
-const strip = (line) =>
-  line.replace(/^[\s│┃]+|[\s│┃]+$/g, '').replace(/^[●⏺]\s+/, '');
+// Terminal columns often contain long runs of padding before another word.
+// Searching for a trailing run from every space makes those rows quadratic.
+function unframe(line) {
+  line = line.trim();
+  const edge = /[\s│┃]/;
+  let start = 0,
+    end = line.length;
+  while (start < end && edge.test(line[start])) start++;
+  while (end > start && edge.test(line[end - 1])) end--;
+  return line.slice(start, end);
+}
+const strip = (line) => unframe(line).replace(/^[●⏺]\s+/, '');
 
 const BULLET = /^[\s│┃]*[●⏺•]\s+/,
   TOOL = /^[\s│┃]*[●⏺•]\s+[A-Z][\w-]*\(/,
@@ -198,7 +208,7 @@ export function screenText(text, waiting) {
   return said.slice(-3);
 }
 
-const OPTION = /^[\s│┃]*([❯›>])?\s*(\d)\.\s+(.+?)\s*$/;
+const OPTION = /^([❯›>])?\s*(\d)\.\s+(.+)$/;
 // Options that only lead to typing: the terminal is the place for those.
 const TYPING = /type something|chat about this|other\b.*\btype/i;
 
@@ -214,7 +224,7 @@ export function choices(text) {
     first = 0;
   // The last run of options numbered 1, 2, 3 …, lines between them allowed (their descriptions).
   for (let i = 0; i < lines.length; i++) {
-    const m = OPTION.exec(lines[i]);
+    const m = OPTION.exec(unframe(lines[i]));
     if (!m) continue;
     const n = Number(m[2]);
     if (n === 1) {
@@ -226,7 +236,7 @@ export function choices(text) {
     }
     found.push({
       n,
-      label: m[3].replace(/[\s│┃]+$/, ''),
+      label: m[3],
       cursor: Boolean(m[1])
     });
   }
@@ -236,7 +246,7 @@ export function choices(text) {
   if (at < 0) return null;
   const options = found.map(({ n, label }) => ({
     n,
-    label: label.replace(/[\s│┃]+$/, '').replace(/\s+\((esc|[a-z])\)$/i, ''),
+    label: label.replace(/\s\((esc|[a-z])\)$/i, '').trimEnd(),
     always: /don't ask again|always|for this session|for the rest of/i.test(
       label
     ),
@@ -253,6 +263,13 @@ export function choices(text) {
     at,
     key: [...asked, ...options.map((o) => o.label)].join('\n')
   };
+}
+
+// Only the parsed screen is needed again when the view is drawn.
+export function screenPreview(text, finished) {
+  return finished
+    ? { answer: answerStart(text) }
+    : { lines: screenText(text, true), menu: choices(text) };
 }
 
 /** The keys that move a menu's cursor from `at` to option `n` and pick it. */
