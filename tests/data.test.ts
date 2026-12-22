@@ -15,6 +15,7 @@ import {
   amount,
   creditState,
   history,
+  sessionUsage,
   usedIn,
   parseLimits,
   windows,
@@ -132,6 +133,23 @@ test('old numbers from a parallel session never lower the curve', () => {
   );
 });
 
+test('a second copy of the same low reading cannot confirm an early reset', () => {
+  const reset = now + 3 * DAY;
+  const at = (ago: number, used: number) => ({
+    at: now - ago * MINUTE,
+    minutes: 10080,
+    used,
+    reset
+  });
+  const rows = [at(90, 72), at(15, 0), at(10, 40)];
+  for (const data of [rows, [...rows, rows[1]], [rows[1], ...rows]]) {
+    const [week] = windows(data, now);
+    assert.equal(week.used, 72);
+    assert.equal(zoom(week, HOUR, now)!.added, 0);
+    assert.equal(history(data, 10080, now - HOUR, now).length, 1);
+  }
+});
+
 test('a recording that began late leaves the time before open', () => {
   const [w] = windows(
     [{ at: now, minutes: 10080, used: 84, reset: now + 2 * DAY }],
@@ -139,6 +157,40 @@ test('a recording that began late leaves the time before open', () => {
   );
   assert.equal(w.late, true);
   assert.deepEqual(w.points, [{ at: now, used: 84 }]);
+});
+
+test('a clock ahead on one machine cannot start the next week or spend credits yet', () => {
+  const later = now + 20 * MINUTE;
+  const rows = [
+    { at: now - HOUR, minutes: 10080, used: 72, reset: now + 3 * DAY },
+    { at: later, minutes: 10080, used: 0, reset: later + 7 * DAY }
+  ];
+  const balances = [
+    { at: now - HOUR, balance: 5 },
+    { at: later, balance: 0 }
+  ];
+  assert.equal(windows(rows, now)[0].used, 72);
+  assert.equal(creditState(balances, now)!.balance, 5);
+  assert.equal(creditState([balances[1]], now), null);
+  assert.equal(windows(rows, later)[0].used, 0);
+  assert.equal(creditState(balances, later)!.balance, 0);
+});
+
+test('simultaneous reports use the same remaining balance in either connection order', () => {
+  const before = { at: now - HOUR, balance: 25 };
+  for (const amounts of [
+    [2, 0],
+    [0, 2]
+  ]) {
+    const readings = [
+      before,
+      ...amounts.map((balance) => ({ at: now, balance }))
+    ];
+    const state = creditState(readings, now)!;
+    assert.equal(state.balance, 0);
+    assert.equal(state.usedSince(before.at), 25);
+    assert.equal(state.readings.length, 2);
+  }
 });
 
 test('a closer look shows what was used in that time', () => {
@@ -162,6 +214,87 @@ test('a closer look shows what was used in that time', () => {
   assert.equal(zoom(late, HOUR, now)!.added, 0);
 });
 
+test('the last hour keeps the previous week and counts usage on both sides of a reset', () => {
+  const reset = now - 2 * MINUTE;
+  const reading = (at: number, used: number, end: number) => ({
+    at,
+    minutes: 10080,
+    used,
+    reset: end
+  });
+  const [week] = windows(
+    [
+      reading(now - 2 * HOUR, 90, reset),
+      reading(now - 20 * MINUTE, 100, reset),
+      reading(reset, 0, reset + 7 * DAY),
+      reading(now - MINUTE, 2, reset + 7 * DAY)
+    ],
+    now
+  );
+  const near = zoom(week, HOUR, now)!;
+  assert.equal(near.from, now - HOUR);
+  assert.deepEqual(near.points[0], { at: now - HOUR, used: 90 });
+  assert.deepEqual(
+    near.points.filter((p: { at: number }) => p.at === reset),
+    [
+      { at: reset, used: 100 },
+      { at: reset, used: 0 }
+    ]
+  );
+  assert.deepEqual(near.points.at(-1), { at: now, used: 2 });
+  assert.equal(near.added, 12);
+  assert.equal(week.used, 2);
+});
+
+test('a new week can start before its first reading and before the old reset was due', () => {
+  const start = now - 3 * MINUTE;
+  const readings = [
+    { at: now - 2 * DAY, minutes: 10080, used: 40, reset: now + DAY },
+    { at: now - MINUTE, minutes: 10080, used: 0, reset: start + 7 * DAY }
+  ];
+  const [week] = windows(readings, now);
+  const near = zoom(week, HOUR, now)!;
+  assert.deepEqual(near.points, [
+    { at: now - HOUR, used: 40 },
+    { at: start, used: 40 },
+    { at: start, used: 0 },
+    { at: now, used: 0 }
+  ]);
+  assert.equal(near.added, 0);
+});
+
+test('a late report from an old window cannot add usage after a reset', () => {
+  const start = now - 20 * MINUTE;
+  for (const reset of [start, now + DAY]) {
+    const readings = [
+      { at: now - 2 * HOUR, minutes: 10080, used: 45, reset },
+      { at: start, minutes: 10080, used: 0, reset: start + 7 * DAY },
+      { at: now - 10 * MINUTE, minutes: 10080, used: 100, reset }
+    ];
+    const [week] = windows(readings, now);
+    const near = zoom(week, HOUR, now)!;
+    assert.equal(near.added, 0);
+    assert.equal(near.exhausted, 0);
+    assert.equal(usedIn(readings, 10080, now - HOUR, now), 0);
+  }
+});
+
+test('a late first reading leaves the missing history blank and starts the usage note there', () => {
+  const [week] = windows(
+    [30, 35].map((used, i) => ({
+      at: now - (10 - i) * MINUTE,
+      minutes: 10080,
+      used,
+      reset: now - 20 * MINUTE + 7 * DAY
+    })),
+    now
+  );
+  const near = zoom(week, HOUR, now)!;
+  assert.equal(near.from, now - HOUR);
+  assert.deepEqual(near.points[0], { at: now - 10 * MINUTE, used: 30 });
+  assert.equal(near.added, 5);
+});
+
 test('a window past its reset starts again at zero, an old one is gone', () => {
   const reading = (reset: number) => [
     { at: reset - HOUR, minutes: 300, used: 80, reset }
@@ -169,6 +302,13 @@ test('a window past its reset starts again at zero, an old one is gone', () => {
   const [over] = windows(reading(now - HOUR), now);
   assert.equal(over.over, true);
   assert.equal(over.used, 0);
+  const near = zoom(over, 3 * HOUR, now)!;
+  assert.deepEqual(near.points.slice(-3), [
+    { at: now - HOUR, used: 80 },
+    { at: now - HOUR, used: 0 },
+    { at: now, used: 0 }
+  ]);
+  assert.equal(zoom(over, HOUR, now), null);
   assert.deepEqual(windows(reading(now - 3 * DAY), now), []);
 });
 
@@ -257,7 +397,7 @@ test('the Claude recorder notes limits and keeps the old status line', () =>
     const reset = Math.floor(Date.now() / 1000) + 9000;
     const week = { used_percentage: 41.2, resets_at: reset + 99000 };
     assert.equal(line(), 'mine\n');
-    for (const used of [23.5, 23.5, 24])
+    for (const used of [0, 23.5, 23.5, 24])
       line({
         five_hour: { used_percentage: used, resets_at: reset },
         seven_day: week
@@ -272,8 +412,9 @@ test('the Claude recorder notes limits and keeps the old status line', () =>
         r.used
       ]),
       [
-        [300, 23.5],
+        [300, 0],
         [10080, 41.2],
+        [300, 23.5],
         [300, 24],
         [10080, 42]
       ]
@@ -341,6 +482,32 @@ test('Codex credits are read, lowest of ten minutes kept, and their pace worked 
     assert.equal(state.spentSince(now - 3 * HOUR), true);
     assert.equal(state.spentSince(now), false);
     assert.equal(creditState([], now), null);
+  }));
+
+test('a zero balance replaces the last credit even when Codex reports no credits', () =>
+  inHome((home) => {
+    const dir = join(home, '.codex/sessions');
+    mkdirSync(dir, { recursive: true });
+    const line = (at: number, balance: string) =>
+      JSON.stringify({
+        timestamp: new Date(at).toISOString(),
+        payload: {
+          rate_limits: {
+            limit_id: 'codex',
+            primary: null,
+            secondary: null,
+            credits: { has_credits: balance !== '0', unlimited: false, balance }
+          }
+        }
+      });
+    writeFileSync(
+      join(dir, 'a.jsonl'),
+      [line(now - HOUR, '1'), line(now, '0')].join('\n')
+    );
+    const { credits } = parseLimits(sh(home, scripts.CODEX, ['60']));
+    const state = creditState(credits, now)!;
+    assert.equal(state.balance, 0);
+    assert.equal(state.usedSince(now - HOUR), 1);
   }));
 
 test('amounts stay short', () => {
@@ -439,6 +606,45 @@ test('what a session used, across an early reset', () => {
   ];
   // From 50 to 70 before the reset, then 0 to 12 after it.
   assert.equal(usedIn(readings, 10080, now - 5 * HOUR, now), 32);
+});
+
+test('shared history keeps session boundaries across resets and credit top-ups', () => {
+  const ago = (hours: number) => now - hours * HOUR;
+  const reports = [
+    [6, 40, 100],
+    [5, 50, 90],
+    [4, 70, 85],
+    [3, 0, 85],
+    [2, 1, 84],
+    [1, 12, 95],
+    [0, 14, 89],
+    [-1, 30, 75]
+  ].reverse();
+  const readings = reports.map(([hours, used]) => ({
+    at: ago(hours),
+    minutes: 10080,
+    reset: now + 2 * DAY,
+    used
+  }));
+  const credits = reports.map(([hours, , balance]) => ({
+    at: ago(hours),
+    balance
+  }));
+  const providers = [
+    {
+      windows: windows(readings, now),
+      credits: creditState(credits, now)
+    }
+  ];
+  const amounts = (start: number, end: number) => {
+    const [{ used, spent }] = sessionUsage(providers, ago(start), ago(end));
+    return [used, spent];
+  };
+  assert.deepEqual(amounts(5, 4), [20, 5]);
+  assert.deepEqual(amounts(5, 2), [21, 6]);
+  assert.deepEqual(amounts(2, 1), [11, 0]);
+  assert.deepEqual(amounts(1, 0), [2, 6]);
+  assert.deepEqual(amounts(4, 4), [0, 0]);
 });
 
 test('a reset time names its day once it is not today', () => {

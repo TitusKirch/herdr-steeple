@@ -1,3 +1,4 @@
+import { iconButton } from './components.js';
 import { div } from 'gpui-kit';
 import { h_flex } from 'gpui-base';
 import { openOverlay, run, settings, theme, updates } from 'herdr';
@@ -28,21 +29,15 @@ function settingsButton(t) {
   const { app, mode } = updates(),
     news =
       app.ready || (app.available && !(mode === 'auto' && app.downloading));
-  return h_flex()
-    .id('steeple-settings')
+  return iconButton(
+    t,
+    'steeple-settings',
+    glyph('settings', 14),
+    'Settings',
+    () => run('app.settings')
+  )
     .relative()
-    .size(24)
     .mr(-6)
-    .flex_none()
-    .items_center()
-    .justify_center()
-    .rounded(6)
-    .text_color(t.muted)
-    .hover((s) => s.bg(t.hover).text_color(t.foreground))
-    .accessibility_label('Settings')
-    .tooltip('Settings')
-    .on_click(() => run('app.settings'))
-    .child(glyph('settings', 14))
     .when(Boolean(news), (el) =>
       el.child(
         div().absolute().top(2).right(2).size(5).rounded_full().bg(t.accent)
