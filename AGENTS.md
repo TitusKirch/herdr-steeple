@@ -15,8 +15,7 @@ A layout for the Herdr desktop app: `layouts/steeple.json` plus two mods. `RECIP
 - `mods/steeple-side` and `mods/steeple-tabs` are derived from Herdr's `sheet-side` and `sheet-tabs` and stay as close to them as possible: no formatting, no refactoring. Their READMEs list every change.
 - `stage.js` exists in all three mods, because one mod can't import another. Keep the copies identical.
 - No machine names, project names or accounts in code, tests or screenshots. `preview.png` shows made-up data.
-- Conventional Commits. PRs go to `dev`. A promotion PR brings `dev` to `main`, where release-please releases. Merge it with a merge commit, never a squash, or release-please finds no `feat:` or `fix:`.
+- Conventional Commits. PRs go to `dev`. A promotion PR brings `dev` to `main`, where bumpthis releases. Merge it with a merge commit, never a squash, or bumpthis finds no `feat:` or `fix:`.
 - Everything in `layouts/` and `mods/` is the product: a change people notice is a `feat` or `fix`, never a `refactor`.
-- Never edit `CHANGELOG.md`, the version in `package.json` or `.release-please-manifest.json` by hand.
-- `release-as` in `release-please-config.json` makes the first release 0.1.0 instead of 1.0.0. Remove it once v0.1.0 is tagged, or every release gets that version.
+- Never edit `CHANGELOG.md` or the version in `package.json` by hand.
 - `.claude/settings.json` and `.codex/rules/default.rules` carry the same block list and change together; `pnpm check:policy` proves it.
