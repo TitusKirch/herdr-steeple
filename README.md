@@ -41,7 +41,7 @@ Issues and PRs are welcome, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## 🛣️ Versioning
 
-[Semantic Versioning](https://semver.org/) via [release-please](https://github.com/googleapis/release-please), see the [releases](https://github.com/TitusKirch/herdr-steeple/releases). `main` holds the latest one. To update, pull and copy `layouts` and `mods` again.
+[Semantic Versioning](https://semver.org/) via [bumpthis](https://github.com/kirchDev/bumpthis), see the [releases](https://github.com/TitusKirch/herdr-steeple/releases). `main` holds the latest one. To update, pull and copy `layouts` and `mods` again.
 
 ## 📄 License
 
