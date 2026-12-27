@@ -62,10 +62,10 @@ const NEW_HIGHS = `awk '
 '`;
 
 // Every change, drops too: Claude can reset a limit early and keep its reset time.
-const CHANGES = `awk '{ key = $2 " " $4 } $3 != last[key] { last[key] = $3; print }'`;
+const CHANGES = `awk '{ key = $2 " " $4 } !(key in last) || $3 != last[key] { last[key] = $3; print }'`;
 
 // Codex writes its limits, and the credits left once they are used up, with a timestamp into every
-// session file. $1: how many minutes back.
+// session file. A zero balance comes with has_credits:false. $1: how many minutes back.
 export const CODEX = `
 dir="\${CODEX_HOME:-$HOME/.codex}"
 [ -d "$dir" ] || exit 0
@@ -73,7 +73,7 @@ echo present
 [ -d "$dir/sessions" ] || exit 0
 find "$dir/sessions" -name '*.jsonl' -mmin "-$1" -exec grep -hF '"rate_limits":{' {} + 2>/dev/null |
   sed -nE -e h -e 's/^\\{"timestamp":"([^"]+)".*"rate_limits":\\{("limit_id":"codex",)?("limit_name":[^,]*,)?"primary":(\\{[^}]*\\}|null),"secondary":(\\{[^}]*\\}|null).*/\\1 \\4 \\5/p' \\
-    -e g -e 's/^\\{"timestamp":"([^"]+)".*"rate_limits":\\{.*"credits":\\{"has_credits":true,"unlimited":false,"balance":"?([0-9.]+)"?.*/\\1 credits \\2/p' |
+    -e g -e 's/^\\{"timestamp":"([^"]+)".*"rate_limits":\\{.*"credits":\\{"has_credits":(true|false),"unlimited":false,"balance":"?([0-9.]+)"?.*/\\1 credits \\3/p' |
   sort | awk '
     function field(json, name) { return match(json, "\\"" name "\\":[0-9.]+") ? substr(json, RSTART + length(name) + 3, RLENGTH - length(name) - 3) : "" }
     $2 == "credits" { print; next }
@@ -90,6 +90,126 @@ echo present
 file="\${XDG_STATE_HOME:-$HOME/.local/state}/steeple/claude-limits"
 [ -f "$file" ] || exit 0
 tail -n 8000 "$file" | awk 'NF == 5 { if ($2 != "-" && $3 != "-") print $1, 300, $2, $3; if ($4 != "-" && $5 != "-") print $1, 10080, $4, $5 }' | ${CHANGES}
+`;
+
+// Read only the requested intervals. Neither transcript text, identifiers
+// nor arbitrary model names leave this machine. $1 is a file-age bound, $2 the
+// viewer's UTC cutoffs (newest first), $3 the models with a known price.
+// For History, $4 selects the intervals belonging to sessions and skips gaps.
+export const TOKENS = String.raw`
+export LC_ALL=C
+scan() {
+  [ -d "$1" ] || return 0
+  echo "$2"
+  find "$1" -name '*.jsonl' -type f -mmin "-$minutes" -exec sh -c '
+    pattern=$1; shift
+    grep $text -hE "$pattern" "$@" || [ "$?" = 1 ]
+  ' sh "$3" {} + 2>/dev/null || echo failed
+}
+text=
+echo ok | grep -a ok >/dev/null 2>&1 && text=-a
+export text
+minutes=$1
+codex=$CODEX_HOME
+claude=$CLAUDE_CONFIG_DIR
+[ -n "$codex" ] || codex="$HOME/.codex"
+[ -n "$claude" ] || claude="$HOME/.claude"
+{
+  pattern='"type":"(session_meta|turn_context|token_count)"'
+  scan "$codex/sessions" codex "$pattern"
+  scan "$codex/archived_sessions" codex "$pattern"
+  scan "$claude/projects" claude '"type":"assistant"'
+} | awk -v cuts="$2" -v models="$3" -v keep="$4" '
+  BEGIN {
+    n = split(cuts, cut, ",")
+    count = split(models, model, ",")
+    for (i = 1; i <= count; i++) known[model[i]] = 1
+  }
+  function field(s, k,     start, len) {
+    start = index(s, "\"" k "\":\"")
+    if (!start) return ""
+    s = substr(s, start + length(k) + 4, 128)
+    len = index(s, "\"")
+    return len ? substr(s, 1, len - 1) : ""
+  }
+  function number(s, k,     start, value) {
+    start = index(s, "\"" k "\":")
+    if (!start) return 0
+    value = substr(s, start + length(k) + 3, 24)
+    return match(value, /^[0-9]+[,}]/) ? substr(value, 1, RLENGTH - 1) + 0 : 0
+  }
+  function bucket(stamp,    lo, hi, mid, t, frac) {
+    if (length(stamp) < 20 || substr(stamp, length(stamp)) != "Z") return -1
+    frac = substr(stamp, 20, 1) == "." ? substr(stamp, 21, length(stamp) - 21) : ""
+    t = substr(stamp, 1, 19) "." substr(frac "000", 1, 3) "Z"
+    if (t >= cut[1] || t < cut[n]) return -1
+    lo = 2; hi = n
+    while (lo < hi) {
+      mid = int((lo + hi) / 2)
+      if (t >= cut[mid]) hi = mid
+      else lo = mid + 1
+    }
+    return substr(keep, lo - 1, 1) == "0" ? -1 : lo - 2
+  }
+  function record(day, m, fresh, read, out, write, hour,    tier, key) {
+    if (fresh < 0 || write < 0 || fresh + read + out + write + hour == 0) return
+    sub(/-[0-9][0-9][0-9][0-9]-?[0-9][0-9]-?[0-9][0-9]$/, "", m)
+    if (!(m in known)) m = "unknown"
+    tier = (source == "codex" && fresh + read + write > 272000) ||
+           (m == "claude-haiku-5-5" && fresh + read + write + hour > 100000)
+    key = day " " source " " m " " tier
+    a[key] += fresh; b[key] += read; c[key] += out; d[key] += write; e[key] += hour
+  }
+  /^failed$/ { failed = 1; next }
+  /^(claude|codex)$/ { source = $0; print; next }
+  !/^\{/ || !/\}$/ { next }
+  source == "codex" {
+    kind = field($0, "type")
+    if (kind == "session_meta") { session = field($0, "id"); current = ""; previous = ""; next }
+    if (kind == "turn_context") { current = field($0, "model"); next }
+    if (kind != "event_msg" || !index($0, "\"type\":\"token_count\"")) next
+    stamp = field($0, "timestamp")
+    at = index($0, "\"last_token_usage\":{")
+    if (!at) next
+    usage = substr($0, at)
+    # A limit update can repeat an unchanged running total.
+    pos = index($0, "\"total_token_usage\":{")
+    total = pos ? number(substr($0, pos), "total_tokens") : 0
+    if (total && total == previous) next
+    previous = total
+    day = bucket(stamp)
+    if (day < 0) next
+    input = number(usage, "input_tokens")
+    read = number(usage, "cached_input_tokens")
+    write = number(usage, "cache_write_input_tokens")
+    out = number(usage, "output_tokens")
+    if (seen[session, stamp, total, input, out]++) next
+    record(day, current, input - read - write, read, out, write, 0)
+    next
+  }
+  source == "claude" {
+    at = index($0, "\"message\":{")
+    pos = index($0, "\"usage\":{")
+    if (!at || !pos) next
+    usage = substr($0, pos)
+    msg = substr($0, at)
+    id = field(msg, "id")
+    request = field($0, "requestId")
+    # Claude repeats one usage record for several blocks of one response.
+    if (id == "" || seen[id, request]++) next
+    day = bucket(field($0, "timestamp"))
+    if (day < 0) next
+    write = number(usage, "cache_creation_input_tokens")
+    hour = number(usage, "ephemeral_1h_input_tokens")
+    record(day, field(msg, "model"), number(usage, "input_tokens"),
+      number(usage, "cache_read_input_tokens"), number(usage, "output_tokens"), write - hour, hour)
+  }
+  END {
+    if (failed) exit 1
+    for (k in a) printf "%s %.0f %.0f %.0f %.0f %.0f\n", k, a[k], b[k], c[k], d[k], e[k]
+    print "done"
+  }
+'
 `;
 
 // The status line command itself: "<epoch> <5h used> <5h reset> <week used> <week reset>".

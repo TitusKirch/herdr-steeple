@@ -4,6 +4,7 @@
 const COLORS = new Set(['bg', 'text_color', 'border_color']);
 const HEX = /^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
 const element = () => {
+  let id;
   const el = new Proxy(() => el, {
     get: (_, name) =>
       name === 'when'
@@ -16,7 +17,15 @@ const element = () => {
                   throw new Error(`${String(name)}: ${color} is not a color`);
                 return el;
               }
-            : () => el
+            : (child) => {
+                if (name === 'id') id = child;
+                if (name === 'on_click' && id) state.clicks?.set(id, child);
+                if (name === 'child' && typeof child === 'string')
+                  state.text?.push(child);
+                if (state.text && name === 'on_mouse_move')
+                  state.onMove = child;
+                return el;
+              }
   });
   return el;
 };
@@ -46,9 +55,13 @@ export const agents = () => state.agents,
   updates = () => ({ app: {}, mode: 'auto' }),
   props = () => ({}),
   window = () => ({ visible: true }),
-  layout = () => ({}),
+  layout = () => state.layout ?? {},
   checking = () => false;
 export const openOverlay = () => {},
   closeOverlay = () => {},
   run = () => {},
-  exec = async () => ({ stdout: state.screen ?? '', stderr: '', code: 0 });
+  exec = async (command, args, options) => ({
+    stdout: state.output?.(command, args, options) ?? state.screen ?? '',
+    stderr: '',
+    code: 0
+  });

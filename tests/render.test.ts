@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { register } from 'node:module';
 import { test } from 'node:test';
+import { runInNewContext } from 'node:vm';
 
 // Built with stand-ins for Herdr: this finds code that throws while a view is built, not looks.
 register('./stubs/hooks.mjs', import.meta.url);
@@ -94,6 +95,48 @@ const PERMISSION = [
   '   3. No, and tell Claude what to do differently (esc)',
   ''
 ].join('\n');
+
+test('Overview shows the hour and the correct value on each side of a reset', (t) => {
+  const end = new Date(2026, 0, 15, 8, 11).getTime(),
+    reset = end - 2 * MINUTE;
+  t.mock.timers.enable({ apis: ['Date'], now: end });
+  store.providers.set('codex', {
+    ...provider(false),
+    readings: [
+      { at: end - 2 * HOUR, minutes: 10080, used: 40, reset },
+      { at: reset, minutes: 10080, used: 0, reset: reset + 7 * DAY }
+    ],
+    credits: [
+      { at: end - 2 * HOUR, balance: 1 },
+      { at: end - MINUTE, balance: 0 }
+    ]
+  });
+  t.after(() => {
+    store.providers.clear();
+    state.shared.clear();
+    delete state.text;
+    delete state.onMove;
+  });
+  setShared('steeple.range', '1h');
+  setShared('steeple.view', 'grid');
+  const view = { width: 1800, expanded: new Set() };
+  const labels = (x?: number) => {
+    if (x !== undefined)
+      state.onMove(
+        { local_position: { x }, bounds: { width: 600 } },
+        { notify() {} }
+      );
+    state.text = [];
+    overview(view);
+    return state.text;
+  };
+  const current = labels();
+  assert.ok(current.includes('07:11'));
+  assert.ok(current.includes('0 left'));
+  // The reset is at pixel 580. Both neighbours snap to that same time.
+  assert.ok(labels(579).includes('60% left'));
+  assert.ok(labels(581).includes('100% left'));
+});
 
 test('Overview and the status row build for every range and every view', async () => {
   store.providers.set('codex', provider(true));
@@ -391,6 +434,62 @@ test('a waiting menu is read as choices, a question or a permission alike', () =
   assert.equal(choices('❯ 1. [ ] One\n  2. [ ] Two'), null);
   assert.equal(choices('  1. One\n  2. Two'), null);
   assert.equal(choices('Nothing to choose here.'), null);
+});
+
+test('a padded menu stays responsive when Overview and Inbox redraw', async (t) => {
+  const padding = ' '.repeat(8192);
+  const a = agent('waiting', 'blocked', 's');
+  state.agents = [a];
+  state.screen = `Proceed?\n❯ 1. Yes${padding}(y) │\n  2. No (esc) │`;
+  state.text = [];
+  setShared('steeple.view', 'grid');
+  t.after(() => {
+    state.agents = [];
+    state.screen = '';
+    state.shared.clear();
+    delete state.text;
+  });
+  const view = { width: 1200, expanded: new Set<string>() };
+  inboxPage(view);
+  await Promise.resolve();
+  // Herdr interrupts prolonged synchronous render work. Use a much looser
+  // budget here so this catches repeated quadratic scans even on a busy CI host.
+  runInNewContext(
+    'redraw()',
+    {
+      redraw() {
+        assert.equal(choices(state.screen).key, 'Proceed?\nYes\nNo');
+        for (let i = 0; i < 3; i++) {
+          overview(view);
+          inboxPage(view);
+        }
+      }
+    },
+    { timeout: 500 }
+  );
+  assert.ok(state.text.includes('Yes'));
+  assert.ok(state.text.includes('No'));
+});
+
+test('Overview and History share a two-way currency selector', (t) => {
+  const view = { width: 1200, expanded: new Set<string>() };
+  state.clicks = new Map();
+  t.after(() => {
+    delete state.text;
+    delete state.clicks;
+    state.shared.clear();
+  });
+  for (const [draw, unit] of [
+    [overview, 'EUR'],
+    [sessionsPage, 'USD']
+  ] as const) {
+    state.clicks.clear();
+    state.text = [];
+    draw(view);
+    assert.ok(state.text.includes('USD') && state.text.includes('EUR'));
+    state.clicks.get('currency-' + unit)();
+    assert.equal(state.shared.get('steeple.currency'), unit);
+  }
 });
 
 test('an answer goes out only while the same menu is on screen', async () => {

@@ -31,16 +31,43 @@ export function parseLimits(text) {
   };
 }
 
+// Index just past the last reading at or before time. Equal timestamps belong
+// to the baseline at the start of a session and to the total at its end.
+function upperBound(readings, time) {
+  let lo = 0,
+    hi = readings.length;
+  while (lo < hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (readings[mid].at <= time) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+// Most scans arrive in order. Only merged or conflicting reports need
+// the sort and its comparison callbacks. Callers pass a fresh array.
+function chronological(rows, compare) {
+  for (let i = 1; i < rows.length; i++) {
+    if (rows[i - 1].at >= rows[i].at) return rows.sort(compare);
+  }
+  return rows;
+}
+
 /**
  * Where the credits stand: the balance, what went per day over the last day (0: nothing), and
  * when it would be gone at that pace (null: not at all). Null without a reading.
  */
 export function creditState(readings, now) {
-  if (!readings.length) return null;
-  const sorted = [...readings].sort((a, b) => a.at - b.at),
-    last = sorted.at(-1);
+  // Match the collector's lowest balance rule for conflicting reports at one instant.
+  const sorted = chronological(
+    readings.filter((r) => r.at <= now),
+    (a, b) => a.at - b.at || a.balance - b.balance
+  ).filter((r, i, all) => !i || all[i - 1].at !== r.at);
+  if (!sorted.length) return null;
+  const last = sorted.at(-1);
   // The reading that was current a day ago, or the first one if they started later.
-  const from = sorted.findLast((r) => r.at <= now - DAY) ?? sorted[0];
+  const at = (time) => sorted[Math.max(0, upperBound(sorted, time) - 1)];
+  const from = at(now - DAY);
   const span = Math.max(now - Math.max(from.at, now - DAY), HOUR),
     spent = from.balance - last.balance;
   const perDay = spent > 0 ? (spent / span) * DAY : 0;
@@ -50,18 +77,15 @@ export function creditState(readings, now) {
     perDay,
     gone: perDay > 0 ? now + (last.balance / perDay) * DAY : null,
     // Whether they were spent in this stretch: shown only then, or while a limit is used up.
-    spentSince: (time) => {
-      const before = sorted.findLast((r) => r.at <= time) ?? sorted[0];
-      return before.balance > last.balance;
-    },
+    spentSince: (time) => at(time).balance > last.balance,
     // How many went from then until `until` (now if not given); a top-up in between counts as none spent.
-    usedSince: (time, until = Infinity) => {
-      const before = sorted.findLast((r) => r.at <= time) ?? sorted[0],
-        after = sorted.findLast((r) => r.at <= until) ?? sorted[0];
-      return Math.max(0, before.balance - after.balance);
-    }
+    usedSince: (time, until = Infinity) =>
+      Math.max(0, at(time).balance - at(until).balance)
   };
 }
+
+// For simultaneous reports, take the highest use in the window, in either arrival order.
+const byTime = (a, b) => a.at - b.at || b.used - a.used || a.reset - b.reset;
 
 /**
  * A window's readings in time order, split where it was reset early, which can happen with the same
@@ -70,33 +94,40 @@ export function creditState(readings, now) {
  * curve, and a lone number far above its neighbours (the same, from before a reset) is left out.
  */
 export function splitRuns(readings) {
-  const parts = [[]];
-  let high = 0;
-  readings.forEach((r, i) => {
-    const part = parts.at(-1),
-      next = readings[i + 1],
-      before = part.at(-1);
+  if (!readings.length) return [];
+  let part = [],
+    high = 0;
+  const parts = [part];
+  for (let i = 0; i < readings.length;) {
+    const r = readings[i++];
+    // Several machines can report the same instant. Only a later reading can confirm a reset.
+    while (i < readings.length && readings[i].at === r.at) i++;
+    const next = readings[i];
     if (part.length && high >= 20 && r.used <= 5 && next && next.used <= 10) {
-      parts.push([r]);
+      part = [r];
+      parts.push(part);
       high = r.used;
-      return;
+      continue;
     }
-    if (before && r.used > before.used + 20 && next && next.used < r.used - 20)
-      return;
+    if (part.length && r.used > high + 20 && next && next.used < r.used - 20)
+      continue;
     // Parallel sessions repeat older, lower numbers: only a new high is news.
-    if (before && r.used <= high) return;
+    if (part.length && r.used <= high) continue;
     part.push(r);
-    high = Math.max(high, r.used);
-  });
-  return parts.filter((part) => part.length);
+    high = r.used;
+  }
+  return parts;
 }
 
 /** The current window of each length, shortest first. */
 export function windows(readings, now) {
   const lengths = new Map();
   for (const r of readings) {
-    if (!lengths.has(r.minutes)) lengths.set(r.minutes, []);
-    lengths.get(r.minutes).push(r);
+    // Keep reports from a fast clock in the store until their time arrives.
+    if (r.at > now) continue;
+    let rows = lengths.get(r.minutes);
+    if (!rows) lengths.set(r.minutes, (rows = []));
+    rows.push(r);
   }
   return [...lengths]
     .sort((a, b) => a[0] - b[0])
@@ -114,20 +145,21 @@ export function windows(readings, now) {
             reset,
             used: 0,
             over: true,
+            readings: all,
             points: [],
             projected: null,
             empty: null
           }
         ];
       const start = reset - span;
-      const own = all
-        .filter(
+      const own = chronological(
+        all.filter(
           (r) =>
             Math.abs(r.reset - reset) < Math.min(span / 10, 10 * MINUTE) &&
-            r.at >= start - MINUTE &&
-            r.at <= now + MINUTE
-        )
-        .sort((a, b) => a.at - b.at);
+            r.at >= start - MINUTE
+        ),
+        byTime
+      );
       // Recording began after the window did: only that it started at 0 is known of the time before.
       const late = own.length > 0 && own[0].used > 3;
       const points = [
@@ -135,8 +167,6 @@ export function windows(readings, now) {
           ? { at: own[0].at, used: Math.min(100, own[0].used) }
           : { at: start, used: 0 }
       ];
-      // The readings as they came, for a closer look.
-      const highs = [points[0]];
       const parts = splitRuns(own);
       parts.forEach((part, k) => {
         if (k > 0) {
@@ -144,7 +174,6 @@ export function windows(readings, now) {
           const first = part[0];
           points.push({ at: first.at, used: points.at(-1).used });
           points.push({ at: first.at, used: Math.min(100, first.used) });
-          highs.push(points.at(-1));
         }
         for (const r of part) {
           const last = points.at(-1);
@@ -154,7 +183,6 @@ export function windows(readings, now) {
           if (r.at - last.at > span / 40)
             points.push({ at: r.at - span / 80, used: last.used });
           points.push({ at: r.at, used: Math.min(100, r.used) });
-          highs.push(points.at(-1));
         }
       });
       // After an early reset the window runs on from there, to the same reset.
@@ -176,7 +204,7 @@ export function windows(readings, now) {
           used,
           over: false,
           late,
-          highs,
+          readings: all,
           points,
           projected,
           empty:
@@ -188,69 +216,132 @@ export function windows(readings, now) {
     });
 }
 
-/**
- * A closer look at the last `span` ms of a window: what was used in that time, from 0. Null when
- * the window isn't longer than that. `from`: where it starts, later than asked if the window or the
- * recording did. `top`: what the graph's height stands for.
- */
-export function zoom(w, span, now) {
-  if (w.over || span >= w.span) return null;
-  const from = Math.max(now - span, w.start),
-    known = Math.max(from, w.highs[0].at),
-    base = w.highs.findLast((h) => h.at <= known).used;
-  const points = [{ at: known, used: base }];
-  for (const h of w.highs) {
-    const last = points.at(-1);
-    if (h.at <= known) continue;
-    const step = Math.max(last.at, h.at - span / 80);
-    if (step > last.at) points.push({ at: step, used: last.used });
-    points.push(h);
-  }
-  if (points.at(-1).at < now) points.push({ at: now, used: w.used });
-  const added = w.used - base;
-  return { from, known, base, points, added, top: Math.max(10, added * 1.25) };
+// The store replaces a window on a new snapshot or minute. Its readings
+// already exclude future timestamps. Resolve resets once for all sessions
+// and the graph, and release the runs when that snapshot goes away.
+const histories = new WeakMap();
+function longHistory(w) {
+  if (!histories.has(w))
+    histories.set(w, history(w.readings, w.minutes, -Infinity, Infinity));
+  return histories.get(w);
+}
+
+export function sessionUsage(providers, from, until) {
+  return providers.map((p) => {
+    const long = p.windows.findLast((w) => !isShort(w));
+    return {
+      p,
+      long,
+      used: long ? usedDuring(longHistory(long), from, until) : 0,
+      spent: p.credits?.usedSince(from, until) ?? 0
+    };
+  });
 }
 
 /**
- * A window's past, every time it ran, from its readings: { start, end, reset, readings } in order,
- * for those that ran within from..now. A window can be reset early: then it ends where the next
- * one began.
+ * The last `span` ms, including earlier windows. A reset is a jump at one instant.
+ * Keep the whole time axis even when the first known value comes later. Null
+ * when the card shows the current window with its forecast instead.
  */
+export function zoom(w, span, now) {
+  if (span === w.span || (span > w.span && isShort(w))) return null;
+  const from = now - span;
+  const runs = isShort(w)
+    ? history(w.readings, w.minutes, from, now)
+    : longHistory(w).filter((run) => run.end > from && run.start < now);
+  if (!runs.length) return null;
+  const points = [];
+  for (const run of runs) {
+    const first = run.readings[0],
+      start = Math.max(from, run.start),
+      end = Math.min(now, run.end),
+      before = run.readings[upperBound(run.readings, start) - 1];
+    if (!points.length && !before && first.used > 3)
+      points.push({ at: first.at, used: Math.min(100, first.used) });
+    else if (!points.length || points.at(-1).at < start)
+      points.push({ at: start, used: Math.min(100, before?.used ?? 0) });
+    for (const r of run.readings) {
+      const last = points.at(-1);
+      if (r.at < start || r.at > end || r.used <= last.used) continue;
+      const step = r.at - span / 80;
+      if (span < w.span && step > last.at)
+        points.push({ at: step, used: last.used });
+      points.push({ at: r.at, used: Math.min(100, r.used) });
+    }
+    if (points.at(-1).at < end)
+      points.push({ at: end, used: points.at(-1).used });
+    if (run.end <= now) points.push({ at: end, used: 0 });
+  }
+  if (points.at(-1).at < now) points.push({ at: now, used: 0 });
+  const { at: known, used: base } = points[0];
+  return {
+    from,
+    known,
+    base,
+    points,
+    added: usedDuring(runs, known, now),
+    count: runs.length,
+    exhausted: runs.filter((run) => run.readings.at(-1).used >= 100).length
+  };
+}
+
 /**
  * How much of a window's limit went between `from` and `now`, in percent, across resets: each
  * run's highest reading in that time, less where it stood at `from` (0 for a run begun since).
  */
 export function usedIn(readings, minutes, from, now) {
+  return usedDuring(history(readings, minutes, from, now), from, now);
+}
+
+function usedDuring(runs, from, now) {
   let total = 0;
-  for (const run of history(readings, minutes, from, now)) {
-    const inside = run.readings.filter((r) => r.at > from && r.at <= now);
-    if (!inside.length) continue;
-    const before = run.readings.findLast((r) => r.at <= from);
-    const start = run.start >= from ? 0 : before ? before.used : inside[0].used;
-    const high = Math.max(...inside.map((r) => r.used));
+  for (const run of runs) {
+    if (run.end <= from || run.start >= now) continue;
+    const first = upperBound(run.readings, from);
+    const end = upperBound(run.readings, now);
+    if (first === end) continue;
+    const start =
+      run.start >= from ? 0 : run.readings[Math.max(0, first - 1)].used;
+    // splitRuns keeps only increasing values, so the last one is the high.
+    const high = run.readings[end - 1].used;
     total += Math.max(0, Math.min(100, high) - Math.min(100, start));
   }
   return total;
 }
 
+/** A window's runs in time order, cut short at early resets. */
 export function history(readings = [], minutes, from, now) {
   const span = minutes * MINUTE,
     near = Math.min(span / 10, 10 * MINUTE),
     runs = [];
-  const own = readings
-    .filter((r) => r.minutes === minutes && r.at <= now + MINUTE)
-    .sort((a, b) => a.at - b.at);
+  const own = chronological(
+    readings.filter(
+      (r) =>
+        r.minutes === minutes &&
+        r.reset > from - near &&
+        r.at <= now &&
+        r.at <= r.reset
+    ),
+    byTime
+  );
+  // Reset times normally repeat exactly. Resolve each distinct timestamp
+  // against the tolerance once, preserving the first matching run.
+  const byReset = new Map();
   for (const r of own) {
-    let run = runs.find((x) => Math.abs(x.reset - r.reset) < near);
-    if (!run)
-      runs.push(
-        (run = {
+    let run = byReset.get(r.reset);
+    if (!run) {
+      run = runs.find((x) => Math.abs(x.reset - r.reset) < near);
+      if (!run) {
+        run = {
           reset: r.reset,
           start: r.reset - span,
           end: r.reset,
           readings: /** @type {typeof own} */ ([])
-        })
-      );
+        };
+        runs.push(run);
+      }
+      byReset.set(r.reset, run);
+    }
     if (r.at >= run.start - MINUTE) run.readings.push(r);
   }
   const sorted = runs
@@ -265,10 +356,22 @@ export function history(readings = [], minutes, from, now) {
     .sort((a, b) => a.readings[0].at - b.readings[0].at);
   sorted.forEach((run, i) => {
     const next = sorted[i + 1];
-    run.end = next ? Math.min(run.reset, next.readings[0].at) : run.reset;
+    if (next) {
+      // The next window may have started before its first reading. Trust that start
+      // unless we still saw the old window after it.
+      const change =
+        next.start >= run.readings.at(-1).at ? next.start : next.readings[0].at;
+      run.end = Math.min(run.reset, change);
+    }
     if (i) run.start = Math.max(run.start, sorted[i - 1].end);
+    // A session on another machine may still report this window after it ended.
+    // Keep the totals and the graph on the same side of the reset.
+    if (run.readings.at(-1).at > run.end)
+      run.readings = run.readings.filter((r) => r.at <= run.end);
   });
-  return sorted.filter((run) => run.end > from && run.start < now);
+  return sorted.filter(
+    (run) => run.readings.length && run.end > from && run.start < now
+  );
 }
 
 /** 9,954 below ten thousand, 17.9k and 61k above. */

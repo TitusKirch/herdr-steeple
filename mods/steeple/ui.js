@@ -127,7 +127,7 @@ function runs(points) {
  * opacity as two hex digits. `now`: where a thin line marks the present. `start`: a point to mark
  * with a dot, such as the first reading.
  * `under`: { points, color, ahead }, a second line in the same graph, in long dashes.
- * `hover`: the point under the pointer, `on_hover(point | null, cx)` reports it; `hover_under`:
+ * `hover`: the point under the pointer, `on_hover(point | null, cx, x)` reports it; `hover_under`:
  * the second line's point there.
  */
 export function graph(
@@ -258,7 +258,8 @@ export function graph(
             known.reduce((best, p) =>
               Math.abs(p.x - x) < Math.abs(best.x - x) ? p : best
             ),
-            cx
+            cx,
+            x
           );
         })
         .on_hover((over, cx) => {
@@ -266,76 +267,4 @@ export function graph(
         })
     )
     .children(layers);
-}
-
-export function segmented(t, id, items, chosen, pick) {
-  return h_flex()
-    .p(2)
-    .gap(2)
-    .rounded(8)
-    .border(1)
-    .border_color(t.border)
-    .bg(t.surface)
-    .flex_none()
-    .children(
-      items.map((item) => {
-        const on = item.id === chosen;
-        return h_flex()
-          .id(`${id}-${item.id}`)
-          .h(24)
-          .px(10)
-          .gap(6)
-          .items_center()
-          .rounded(6)
-          .text_size(12)
-          .cursor_pointer()
-          .text_color(on ? t.foreground : t.muted)
-          .when(on, (el) => el.bg(t.selected))
-          .when(!on, (el) => el.hover((s) => s.text_color(t.foreground)))
-          .on_mouse_down('left', (_e, cx) => cx.stop_propagation())
-          .on_click((_e, cx) => pick(item.id, cx))
-          .when(Boolean(item.icon), (el) => el.child(own(item.icon, 14)))
-          .child(item.name ?? item.id);
-      })
-    );
-}
-
-export function button(t, id, label, action, primary = false) {
-  return h_flex()
-    .id(id)
-    .h(30)
-    .px(14)
-    .items_center()
-    .rounded(7)
-    .text_size(13)
-    .flex_none()
-    .cursor_pointer()
-    .when(primary, (el) =>
-      el.bg(t.solid).text_color(t.solid_foreground).font_medium()
-    )
-    .when(!primary, (el) =>
-      el
-        .bg(t.raised)
-        .text_color(t.foreground)
-        .hover((s) => s.bg(t.hover))
-    )
-    .on_click(action)
-    .child(label);
-}
-
-export function smallButton(t, id, label, action) {
-  return h_flex()
-    .id(id)
-    .h(24)
-    .px(10)
-    .items_center()
-    .rounded(6)
-    .text_size(12)
-    .flex_none()
-    .cursor_pointer()
-    .bg(t.raised)
-    .text_color(t.foreground)
-    .hover((s) => s.bg(t.hover))
-    .on_click(action)
-    .child(label);
 }

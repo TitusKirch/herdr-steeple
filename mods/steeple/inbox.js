@@ -10,16 +10,10 @@ import {
   sessionStart,
   store
 } from './store.js';
-import {
-  answerStart,
-  choices,
-  inbox,
-  teamStatus,
-  screenText,
-  subagentText
-} from './data.js';
+import { inbox, teamStatus, subagentText } from './data.js';
 import { MINUTE, age, clock } from './time.js';
-import { glyph, mark, own, programIcon, smallButton } from './ui.js';
+import { glyph, mark, own, programIcon } from './ui.js';
+import { button, card, iconButton, panel } from './components.js';
 
 // A working agent whose screen stayed the same this long may be stuck.
 const STUCK = 20 * MINUTE;
@@ -149,7 +143,7 @@ function heading(t, title, n, color, toggle = null, small = false) {
   const count = typeof n === 'number' ? { n, subs: 0 } : n;
   return h_flex()
     .id(`heading-${title}`)
-    .h(small ? 20 : 24)
+    .min_h(small ? 20 : 24)
     .mb(small ? 0 : 2)
     .gap(8)
     .items_center()
@@ -330,54 +324,6 @@ function subsToggle(ctx, a, team) {
     .child(team.open ? own('chevron-up', 12) : glyph('chevron-down', 12));
 }
 
-// An action beside a group's heading, framed like the choices in the page's head.
-function headingAction(t, id, icon, label, action, color = null) {
-  return h_flex()
-    .id(id)
-    .h(28)
-    .px(10)
-    .gap(6)
-    .items_center()
-    .rounded(8)
-    .border(1)
-    .border_color(t.border)
-    .bg(t.surface)
-    .flex_none()
-    .cursor_pointer()
-    .text_size(12)
-    .text_color(color ?? t.muted)
-    .hover((s) => s.text_color(color ?? t.foreground))
-    .on_mouse_down('left', (_e, cx) => cx.stop_propagation())
-    .on_click((e, cx) => {
-      cx.stop_propagation();
-      action(e, cx);
-    })
-    .child(icon)
-    .child(label);
-}
-
-// A small icon button in a row; a click on it is not a click on the row.
-function tool(t, id, icon, label, action, color = null) {
-  return h_flex()
-    .id(id)
-    .size(24)
-    .flex_none()
-    .items_center()
-    .justify_center()
-    .rounded(6)
-    .cursor_pointer()
-    .text_color(color ?? t.muted)
-    .hover((s) => s.bg(t.surface).text_color(color ?? t.foreground))
-    .tooltip(label)
-    .accessibility_label(label)
-    .on_mouse_down('left', (_e, cx) => cx.stop_propagation())
-    .on_click((e, cx) => {
-      cx.stop_propagation();
-      action(e, cx);
-    })
-    .child(icon);
-}
-
 // What a click on a row's tool just did, by address: { text, at }. Shown for a minute.
 const did = new Map();
 const recently = (a, now) => {
@@ -404,7 +350,7 @@ function stuckTools(ctx, a) {
   return h_flex()
     .gap(2)
     .child(
-      tool(
+      iconButton(
         t,
         `ask-${a.address}`,
         own('message', 14),
@@ -413,7 +359,7 @@ function stuckTools(ctx, a) {
       )
     )
     .child(
-      tool(
+      iconButton(
         t,
         `interrupt-${a.address}`,
         own('pause', 14),
@@ -430,7 +376,7 @@ const IDLE_LONG = 60 * MINUTE;
 function closeTool(ctx, a) {
   const { t, view } = ctx;
   const asking = view.confirm === `close ${a.address}`;
-  return tool(
+  return iconButton(
     t,
     `close-${a.address}`,
     asking ? div().text_size(11.5).child('Close?') : own('close', 13),
@@ -448,9 +394,6 @@ function closeTool(ctx, a) {
     asking ? t.blocked : null
   );
 }
-
-const box = (t, id) =>
-  v_flex().id(id).px(16).py(14).rounded(11).border(1).border_color(t.border);
 
 // The screen's lines, as the terminal shows them.
 function screenBox(ctx, lines) {
@@ -483,10 +426,8 @@ function screenBox(ctx, lines) {
 }
 
 function waiting(ctx, a, alone = false) {
-  const { t, now, view } = ctx,
-    text = screen(a);
-  const lines = text === null ? null : screenText(text, true);
-  const menu = text ? choices(text) : null;
+  const { t, now, view } = ctx;
+  const { lines = null, menu = null } = screen(a) ?? {};
   if (!alone)
     view.order.push({
       address: a.address,
@@ -495,7 +436,8 @@ function waiting(ctx, a, alone = false) {
       answer: menu ? (n, cx) => pickOption(ctx, a, menu, n, cx) : null
     });
   return (
-    box(t, `inbox-${a.address}`)
+    card(t, `inbox-${a.address}`)
+      .pt(14)
       .border_color(`${t.blocked}55`)
       .bg(`${t.blocked}0d`)
       .when(!alone && view.selected === a.address, (el) =>
@@ -516,13 +458,7 @@ function waiting(ctx, a, alone = false) {
       // Its sub-agents, unfolded by the button in its line, as in the other groups.
       .when(fold(view, `team ${a.address}`).open && a.subs?.length > 0, (el) =>
         el.child(
-          v_flex()
-            .mt(10)
-            .rounded(8)
-            .border(1)
-            .border_color(t.border)
-            .overflow_hidden()
-            .children(subRows(ctx, a))
+          panel(t).mt(10).rounded(8).overflow_hidden().children(subRows(ctx, a))
         )
       )
       .child(
@@ -546,7 +482,7 @@ function waiting(ctx, a, alone = false) {
           .mt(12)
           .gap(8)
           .items_center()
-          .child(smallButton(t, `open-${a.address}`, 'Open', open(a)))
+          .child(button(t, `open-${a.address}`, 'Open', open(a)))
           .when(!alone, (el) => el.child(div().flex_1()))
       )
   );
@@ -587,41 +523,19 @@ function answers(ctx, a, menu) {
   if (!menu) return div();
   const reply = replies.get(a.address);
   const pick = (o) => (_e, cx) => pickOption(ctx, a, menu, o.n, cx);
-  const button = (o) => {
+  const option = (o) => {
     const asking = view.confirm === `${a.address} ${o.n}`;
-    return h_flex()
-      .id(`answer-${a.address}-${o.n}`)
-      .h(26)
-      .px(10)
-      .gap(6)
-      .items_center()
-      .rounded(6)
-      .text_size(12)
-      .flex_none()
+    const label = asking ? 'Really allow this for good? Click again' : o.label;
+    return button(t, `answer-${a.address}-${o.n}`, label, pick(o), {
+      icon: div().text_color(t.muted).child(String(o.n)),
+      color: asking ? t.blocked : t.foreground
+    })
       .max_w(320)
-      .cursor_pointer()
-      .border(1)
-      .border_color(
-        asking
-          ? t.blocked
-          : o.recommended
-            ? t.accent
-            : o.always
-              ? t.border
-              : t.raised
+      .tooltip(label)
+      .when(o.recommended, (el) =>
+        el.border_color(t.accent).bg(`${t.accent}22`)
       )
-      .bg(o.recommended ? `${t.accent}22` : o.always ? t.background : t.raised)
-      .text_color(asking ? t.blocked : t.foreground)
-      .hover((s) => s.bg(t.hover))
-      .on_mouse_down('left', (_e, cx) => cx.stop_propagation())
-      .on_click(pick(o))
-      .child(div().text_color(t.muted).child(String(o.n)))
-      .child(
-        div()
-          .min_w(0)
-          .truncate()
-          .child(asking ? 'Really allow this for good? Click again' : o.label)
-      );
+      .when(asking, (el) => el.border_color(t.blocked).bg(t.surface));
   };
   return v_flex()
     .mt(10)
@@ -630,7 +544,7 @@ function answers(ctx, a, menu) {
       h_flex()
         .flex_wrap()
         .gap(6)
-        .children(menu.options.filter((o) => !o.typing).map(button))
+        .children(menu.options.filter((o) => !o.typing).map(option))
     )
     .when(reply?.key === menu.key, (el) =>
       el.child(div().text_size(12).text_color(t.muted).child(reply.text))
@@ -682,10 +596,7 @@ function subRows(ctx, a) {
 // One line per agent in a framed list; `right(a)` gives [text, color], `says(a)` what to show.
 function rows(ctx, list, right, says = (a) => a.says, hover = false) {
   const { t, view } = ctx;
-  return v_flex()
-    .rounded(11)
-    .border(1)
-    .border_color(t.border)
+  return panel(t)
     .overflow_hidden()
     .children(
       list.map((a, i) => {
@@ -772,17 +683,17 @@ function groupsOf(ctx, { blocked, done, working, idle }, finished, compact) {
           )
             .child(div().flex_1())
             .child(
-              headingAction(
+              button(
                 t,
                 'mark-seen',
-                own('check', 13),
                 'Mark all seen',
                 (_e, cx) => {
                   const list = [...done];
                   markSeen(list);
                   view.unseen = { list, at: Date.now() };
                   cx.notify();
-                }
+                },
+                { icon: own('check', 13) }
               )
             )
         )
@@ -797,10 +708,7 @@ function groupsOf(ctx, { blocked, done, working, idle }, finished, compact) {
               ];
             },
             // Where its answer begins says what it did; the screen is read further up for it.
-            (a) => {
-              const text = screen(a, 200);
-              return (text && answerStart(text)) || a.says;
-            },
+            (a) => screen(a, 200)?.answer || a.says,
             compact
           )
         )
@@ -810,7 +718,7 @@ function groupsOf(ctx, { blocked, done, working, idle }, finished, compact) {
   if (!done.length && undo && now - undo.at < MINUTE)
     out.push(
       h_flex()
-        .h(24)
+        .flex_none()
         .gap(10)
         .items_center()
         .text_size(12.5)
@@ -819,7 +727,7 @@ function groupsOf(ctx, { blocked, done, working, idle }, finished, compact) {
           `${undo.list.length} marked seen. They show again when they finish their next turn.`
         )
         .child(
-          smallButton(t, 'unmark-seen', 'Undo', (_e, cx) => {
+          button(t, 'unmark-seen', 'Undo', (_e, cx) => {
             unmarkSeen(undo.list);
             view.unseen = null;
             cx.notify();
@@ -889,10 +797,9 @@ function groupsOf(ctx, { blocked, done, working, idle }, finished, compact) {
             .child(div().flex_1())
             .when(long.length > 0, (el) =>
               el.child(
-                headingAction(
+                button(
                   t,
                   'close-idle',
-                  own('close', 12),
                   asking
                     ? `Close ${long.length}? Click again`
                     : `Close ${long.length} idle over 1h`,
@@ -907,7 +814,7 @@ function groupsOf(ctx, { blocked, done, working, idle }, finished, compact) {
                       run('terminal.kill', { terminal: a.address });
                     cx.notify();
                   },
-                  asking ? t.blocked : null
+                  { icon: own('close', 12), color: asking ? t.blocked : null }
                 )
               )
             )
@@ -954,10 +861,7 @@ function doneThisSession() {
 
 function finishedRows(ctx, list) {
   const { t, view } = ctx;
-  return v_flex()
-    .rounded(11)
-    .border(1)
-    .border_color(t.border)
+  return panel(t)
     .overflow_hidden()
     .children(
       list.map((x, i) => {
@@ -1032,14 +936,11 @@ function calm(ctx, { working, idle }) {
           .join(', ') + '.'
       : 'No agents.';
   const { t } = ctx;
-  return h_flex()
+  return panel(t, h_flex())
     .px(ctx.compact ? 14 : 20)
     .py(ctx.compact ? 8 : 16)
     .gap(16)
     .items_center()
-    .rounded(11)
-    .border(1)
-    .border_color(t.border)
     .child(div().text_color(t.done).child('✓'))
     .child(
       v_flex()

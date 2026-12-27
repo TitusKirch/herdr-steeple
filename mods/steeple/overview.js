@@ -1,19 +1,30 @@
 import { div } from 'gpui-kit';
 import { h_flex, v_flex } from 'gpui-base';
-import { openOverlay, settings, setShared, shared, theme } from 'herdr';
+import { openOverlay, setShared, shared, theme } from 'herdr';
 import { go } from './stage.js';
 import { inboxKey, inboxSection } from './inbox.js';
-import { machineList, providerList, sessionStart, store } from './store.js';
-import { agentsByMachine, counts, pace } from './data.js';
-import { RANGES, bytes, points, sessionRange, startsAt } from './metrics.js';
 import {
-  amount,
-  history,
-  isShort,
-  usedIn,
-  windowName,
-  zoom
-} from './limits.js';
+  machineList,
+  overviewRange,
+  providerList,
+  requestTokens,
+  sessionStart,
+  store,
+  tokenSnapshot
+} from './store.js';
+import { estimate, periods, shortTokens, tokenCount } from './tokens.js';
+import {
+  priceNotes,
+  tokenAmounts,
+  tokenHead,
+  coverage,
+  currency,
+  currencyToggle,
+  modelTable
+} from './token-ui.js';
+import { agentsByMachine, counts, pace } from './data.js';
+import { RANGES, bytes, points, startsAt } from './metrics.js';
+import { amount, isShort, sessionUsage, windowName, zoom } from './limits.js';
 import {
   DAY,
   HOUR,
@@ -35,13 +46,23 @@ import {
   own,
   percent,
   programIcon,
-  segmented,
-  smallButton,
   tone
 } from './ui.js';
 
-const PADDING = 28,
-  GAP = 12;
+import {
+  button,
+  card,
+  cardContentWidth,
+  caption,
+  page,
+  pageHeader,
+  pageWidth,
+  refreshButton,
+  segmented,
+  shares
+} from './components.js';
+
+const GAP = 12;
 const recorded = (m) => Boolean(m.long?.length);
 const canRecord = (m) =>
   m.online &&
@@ -74,33 +95,35 @@ export function overview(view) {
   const machines = machineList(),
     providers = providerList(now),
     working = agentsByMachine();
-  const width = (view.width ?? 1290) / settings().zoom - 2 * PADDING;
-  const anyHistory = machines.some(recorded);
-  // The range is for limits too, and those need no recorder.
-  const ranged = anyHistory || providers.some((p) => p.windows.length > 0);
-  const ranges = sessionStart()
-    ? [sessionRange(sessionStart(), now), ...RANGES]
-    : RANGES;
-  const range =
-    ranges.find((r) => ranged && r.id === shared('steeple.range')) ??
-    ranges.find((r) => r.id === (anyHistory ? '7d' : '1h'));
+  const width = pageWidth(view);
+  const { range, ranged, ranges } = overviewRange(machines, providers, now);
+  const query = store.rangeQuery;
+  const tokens =
+    query?.id === 'range-' + range.id &&
+    (range.id !== 'session' || query.starts[0] === sessionStart())
+      ? tokenSnapshot(view, 'inlineTokens', machines, query)
+      : null;
   // Grid, or compact: everything tighter. An old "table" reads as grid.
   const compact = shared('steeple.view') === 'compact';
-  const ctx = { t, now, view, width, range, working, machines, compact };
+  const ctx = {
+    t,
+    now,
+    view,
+    width,
+    range,
+    working,
+    machines,
+    compact,
+    tokens,
+    unit: currency()
+  };
 
   // Not before every machine answered: one of them may have a recorder already.
   const settled = machines.every(
     (m) => !m.online || m.unsupported || m.history
   );
   const open = machines.filter(canRecord).map((m) => m.name);
-  const head = h_flex()
-    .h(36)
-    .gap(12)
-    .items_center()
-    .flex_none()
-    .child(
-      div().flex_1().min_w(0).text_size(20).font_semibold().child('Overview')
-    )
+  const head = pageHeader(t, 'Overview')
     .when(ranged, (el) =>
       el.child(
         segmented(t, 'range', ranges, range.id, (id) =>
@@ -110,17 +133,30 @@ export function overview(view) {
     )
     .when(!ranged && settled && open.length > 0, (el) =>
       el.child(
-        smallButton(t, 'keep-history', 'Keep history', () => keepHistory(open))
+        button(t, 'keep-history', 'Keep history', () => keepHistory(open))
       )
     )
+    .when(!providers.length && !store.tokenQuery, (el) =>
+      el.child(
+        button(t, 'open-tokens', 'AI tokens', () => requestTokens('today'))
+      )
+    )
+    .when(width >= 800, (el) => el.child(currencyToggle(t)))
     .child(viewChoice(t, compact));
 
-  return page(view, t, head, [
-    // Always first and always the same height, so choosing a range moves nothing.
-    ...(sessionStart() ? [sessionCard(ctx, providers)] : []),
-    ...(compact ? compactCards(ctx, providers) : cards(ctx, providers)),
-    ...inboxSection(ctx, compact)
-  ]);
+  return page(
+    view,
+    t,
+    head,
+    [
+      // Always first and always the same height, so choosing a range moves nothing.
+      ...(sessionStart() ? [sessionCard(ctx, providers)] : []),
+      ...(compact ? compactCards(ctx, providers) : cards(ctx, providers)),
+      ...(store.tokenQuery ? [tokenCard(ctx)] : []),
+      ...inboxSection(ctx, compact)
+    ],
+    inboxKey
+  );
 }
 
 // Grid or compact, for the overview and the inbox alike.
@@ -142,7 +178,7 @@ export function inboxPage(view) {
     now = Date.now();
   const machines = machineList(),
     working = agentsByMachine();
-  const width = (view.width ?? 1290) / settings().zoom - 2 * PADDING;
+  const width = pageWidth(view);
   const compact = shared('steeple.view') === 'compact';
   const ctx = {
     t,
@@ -154,26 +190,11 @@ export function inboxPage(view) {
     machines,
     compact
   };
-  const head = h_flex()
-    .h(36)
-    .gap(12)
-    .items_center()
-    .flex_none()
-    .child(
-      h_flex()
-        .flex_1()
-        .min_w(0)
-        .gap(10)
-        .items_baseline()
-        .child(div().text_size(20).font_semibold().child('Inbox'))
-        .child(
-          div()
-            .text_size(12.5)
-            .text_color(t.muted)
-            .child('what needs you, across all machines')
-        )
-    )
-    .child(viewChoice(t, compact));
+  const head = pageHeader(
+    t,
+    'Inbox',
+    'what needs you, across all machines'
+  ).child(viewChoice(t, compact));
   const body = inboxSection(ctx, compact, false);
   return page(
     view,
@@ -181,94 +202,11 @@ export function inboxPage(view) {
     head,
     body.length
       ? body
-      : [div().mt(40).text_size(13).text_color(t.muted).child('No agents yet.')]
+      : [
+          div().mt(40).text_size(13).text_color(t.muted).child('No agents yet.')
+        ],
+    inboxKey
   );
-}
-
-// A page of Steeple's: its head, then what scrolls under it. The keys walk its inbox.
-export function page(view, t, head, children) {
-  return (
-    v_flex()
-      .id('steeple-overview')
-      .size_full()
-      .track_focus(view.focus)
-      .on_key_down((event, cx) => {
-        if (inboxKey(view, event, cx)) cx.stop_propagation();
-      })
-      // Clicking anywhere in it gives it the keys back.
-      .on_mouse_down('left', () => view.focus?.focus())
-      .text_size(13)
-      .text_color(t.foreground)
-      .on_size_change(({ width }, cx) => {
-        if (width !== view.width) {
-          view.width = width;
-          cx.notify();
-        }
-      })
-      .child(v_flex().px(PADDING).pt(16).pb(10).gap(6).flex_none().child(head))
-      .child(
-        v_flex()
-          .id('steeple-scroll')
-          .flex_1()
-          .min_h(0)
-          .w_full()
-          .px(PADDING)
-          .pb(24)
-          .overflow_y_scrollbar()
-          .mode('hover')
-          .track_scroll(view.scroll)
-          .children(children)
-      )
-  );
-}
-
-// Under the head, with the session chosen: since when, for how long, what it used and got done.
-// What the session used, worked out once a minute: the history behind it is long.
-let sessionKept = null;
-function sessionUse(providers, start, now) {
-  const minute = Math.floor(now / MINUTE);
-  const same =
-    sessionKept?.minute === minute &&
-    sessionKept.start === start &&
-    providers.length === sessionKept.readings.length &&
-    providers.every((p, i) => sessionKept.readings[i] === p.readings);
-  if (!same)
-    sessionKept = {
-      minute,
-      start,
-      readings: providers.map((p) => p.readings),
-      use: providers.map((p) => {
-        const long = p.windows.findLast((w) => !isShort(w));
-        return {
-          p,
-          long,
-          used: long ? usedIn(p.readings, long.minutes, start, now) : 0,
-          spent: p.credits?.usedSince?.(start) ?? 0
-        };
-      })
-    };
-  return sessionKept.use;
-}
-
-// A thin bar of parts, each { share: 0..100, color }; the rest is empty track.
-function shares(t, parts) {
-  return h_flex()
-    .mt(6)
-    .h(3)
-    .w_full()
-    .rounded(2)
-    .overflow_hidden()
-    .bg(t.border)
-    .children(
-      parts
-        .filter((part) => part.share > 0)
-        .map((part) =>
-          div()
-            .h_full()
-            .w(`${Math.min(100, part.share)}%`)
-            .bg(part.color)
-        )
-    );
 }
 
 // The session at the top: since when, what it used, what got done, who works now.
@@ -389,7 +327,7 @@ function sessionCard(ctx, providers) {
       value: hours ? `${hours}h ${minutes}m` : `${minutes}m`,
       note: `since ${since}, ends after 4h away`
     }),
-    ...sessionUse(providers, start, now).map(subscription),
+    ...sessionUsage(providers, start, now).map(subscription),
     tile({
       label: 'Done',
       value: String(finished.length),
@@ -447,67 +385,46 @@ function sessionCard(ctx, providers) {
     );
 }
 
-// A graph that tells the overview which of its points the pointer is on.
-// A range longer than the window: every time it ran in that range, each falling from 100% and
-// back up at its reset. Between runs nothing was used: all of it left.
-// The same history drawn again (a hover, a tick) is worked out once a minute.
+// The store renews each window once a minute or when new readings arrive.
+// Keep the history for each range until then, including while the pointer moves.
 const pastKept = new WeakMap();
-function past(ctx, p, w, id) {
-  const key = `${id} ${ctx.range.id} ${Math.floor(ctx.now / MINUTE)} ${w.reset}`;
-  if (!pastKept.has(p.readings)) pastKept.set(p.readings, new Map());
-  const kept = pastKept.get(p.readings);
-  if (!kept.has(key)) {
-    if (kept.size > 20) kept.clear();
-    kept.set(key, workOutPast(ctx, p, w, id));
-  }
+function past(ctx, w, id) {
+  const key = `${ctx.range.id} ${ctx.range.span}`;
+  if (!pastKept.has(w)) pastKept.set(w, new Map());
+  const kept = pastKept.get(w);
+  if (!kept.has(key)) kept.set(key, workOutPast(ctx, w, id));
   return kept.get(key);
 }
 
-function workOutPast(ctx, p, w, id) {
-  const { range, now } = ctx,
-    from = now - range.span,
-    runs = history(p.readings, w.minutes, from, now);
-  const used = [];
-  let gap = null;
-  runs.forEach((run, i) => {
-    const first = run.readings[0];
-    if (first.used <= 3 || i > 0) used.push({ at: run.start, used: 0 });
-    else gap = { at: first.at, used: Math.min(100, first.used) };
-    for (const r of run.readings)
-      used.push({ at: r.at, used: Math.min(100, r.used) });
-    const last = used.at(-1).used;
-    if (run.end > now) {
-      used.push({ at: now, used: last });
-      return;
-    }
-    used.push({ at: run.end, used: last }, { at: run.end, used: 0 });
-    const next = runs[i + 1];
-    used.push({ at: Math.min(next ? next.start : now, now), used: 0 });
-  });
-  // What ran into the range from before it starts at its edge.
-  const before = used.findLast((u) => u.at < from);
-  const shown = [
-    ...(before ? [{ at: from, used: before.used }] : []),
-    ...used.filter((u) => u.at >= from)
-  ];
-  const x = (time) => (time - from) / range.span;
-  const out = runs.filter(
-    (run) => Math.max(...run.readings.map((r) => r.used)) >= 100
-  ).length;
-  const name = w.minutes === 10080 ? 'weeks' : 'windows';
+function workOutPast({ range, now }, w, id) {
+  const view = zoom(w, range.span, now);
+  if (!view) return null;
+  const { from, known, base, points, added, count, exhausted } = view,
+    x = (time) => (time - from) / range.span,
+    late = known > from + range.span / 50;
+  let note = '';
+  if (range.span > w.span) {
+    const name = w.minutes === 10080 ? 'weeks' : 'windows';
+    if (count > 1) note = `used up in ${exhausted} of ${count} ${name}`;
+  } else if (added > 0) {
+    const when = late
+      ? sinceText(known, range.span)
+      : `in ${range.id === 'session' ? 'this session' : range.id}`;
+    note = `−${Math.round(added)}% ${when}`;
+  }
   return {
     id,
     span: range.span,
     from,
     to: now,
     top: true,
-    points: shown.map((u) => ({ x: x(u.at), at: u.at, value: 100 - u.used })),
-    gap: gap && gap.at > from ? { ...gap, x: x(gap.at) } : null,
-    added: runs.length > 1 ? `used up in ${out} of ${runs.length} ${name}` : '',
-    left: date(from),
+    points: points.map((u) => ({ x: x(u.at), at: u.at, value: 100 - u.used })),
+    gap: late ? { x: x(known), at: known, used: base } : null,
+    added: note,
+    left: range.span > w.span ? date(from) : at(from, range.span),
     right: w.over
       ? 'starts with the next message'
-      : `now, resets ${until(w.reset, ctx.now)}`
+      : `now, resets ${until(w.reset, now)}`
   };
 }
 
@@ -522,10 +439,14 @@ function live(ctx, spec) {
     ...spec,
     hover,
     hover_under: second,
-    on_hover: (point, cx) => {
-      if (point === null ? view.hover?.id !== key : view.hover?.x === point.x)
-        return;
-      view.hover = point && { id: key, point, x: point.x };
+    on_hover: (point, cx, x) => {
+      // The two sides of a reset share a timestamp. Keep which side we approached.
+      const before = point && x < point.x;
+      if (view.hover?.id === key) {
+        if (point && view.hover.x === point.x && view.hover.before === before)
+          return;
+      } else if (!point) return;
+      view.hover = point && { id: key, point, x: point.x, before };
       cx.notify();
     }
   });
@@ -537,9 +458,11 @@ function hovered(ctx, id, points) {
   const known = points?.filter((p) => p.value !== null);
   if (!points) return hover.point;
   if (!known.length) return null;
-  return known.reduce((best, p) =>
-    Math.abs(p.x - hover.x) < Math.abs(best.x - hover.x) ? p : best
-  );
+  return known.reduce((best, p) => {
+    if (p.x === best.x)
+      return p.x < hover.x || (p.x === hover.x && !hover.before) ? p : best;
+    return Math.abs(p.x - hover.x) < Math.abs(best.x - hover.x) ? p : best;
+  });
 }
 
 function usage(ctx, m, kind) {
@@ -556,43 +479,13 @@ function usage(ctx, m, kind) {
 const sinceText = (since, span) =>
   `since ${span <= DAY || new Date(since).toDateString() === new Date().toDateString() ? clock(since) : span <= 7 * DAY ? weekday(since).slice(0, 3) : date(since)}`;
 
-// What to draw for a limit window, as what is left from 100% down to 0: all of it up to the reset,
-// or, if the range is shorter than the window, that time. `from`, `to`: the time the graph spans.
+// Show the selected history or the current window up to its reset.
 function limit(ctx, p, w) {
   const id = `${p.id}-${w.minutes}`,
-    { range } = ctx;
-  if (range.span > w.span && !isShort(w)) return past(ctx, p, w, id);
+    previous = past(ctx, w, id);
+  if (previous) return previous;
   if (w.over)
     return { id, points: [], left: '', right: 'starts with the next message' };
-  const near = zoom(w, range.span, ctx.now);
-  if (near) {
-    const from = near.from,
-      x = (time) => (time - from) / (ctx.now - from);
-    const short = near.known > ctx.now - range.span + (ctx.now - from) / 50;
-    return {
-      id,
-      span: range.span,
-      from,
-      to: ctx.now,
-      gap:
-        w.late && short
-          ? { x: x(near.known), at: near.known, used: near.base }
-          : null,
-      top: true,
-      points: near.points.map((point) => ({
-        x: x(point.at),
-        at: point.at,
-        value: 100 - point.used
-      })),
-      added:
-        near.added > 0
-          ? `−${Math.round(near.added)}% ${short ? sinceText(near.known, range.span) : `in ${range.id === 'session' ? 'this session' : range.id}`}`
-          : '',
-      scale: ['100%', '0'],
-      left: at(from, range.span),
-      right: `now, resets ${until(w.reset, ctx.now)}`
-    };
-  }
   const x = (time) => (time - w.start) / w.span,
     last = w.points.at(-1);
   return {
@@ -647,8 +540,9 @@ function credits(ctx, p, l) {
     ...(before ? [{ at: l.from, balance: before.balance }] : []),
     ...c.readings.filter((r) => r.at > l.from)
   ];
-  if (shown.at(-1).at < ctx.now)
-    shown.push({ at: ctx.now, balance: c.balance });
+  if (!shown.some((r) => r.balance > 0)) return null;
+  const end = Math.min(ctx.now, l.to);
+  if (shown.at(-1).at < end) shown.push({ at: end, balance: c.balance });
   // Scaled to what there was in the time shown: against the most there ever were, a balance
   // running low would lie flat on the floor.
   const most = ceiling(Math.max(...shown.map((r) => r.balance), c.balance)),
@@ -669,7 +563,7 @@ function credits(ctx, p, l) {
     })),
     // Credits only go while a limit is used up: with room in the limits, no pace ahead.
     ahead:
-      usedUp && c.perDay > 0 && l.to > ctx.now
+      usedUp && c.balance > 0 && c.perDay > 0 && l.to > ctx.now
         ? {
             from: { x: x(ctx.now), value: y(c.balance) },
             to:
@@ -884,17 +778,183 @@ function inRows(items, columns, key, width, gap = GAP) {
   return rows;
 }
 
-const card = (t, id) =>
-  v_flex()
-    .id(id)
-    .flex_none()
+// One count per provider, next to its longest limit. The current balance is
+// account-wide, while the token count covers the selected time on known machines.
+function tokenLabel(ctx, p, room) {
+  const { t, range, tokens, unit } = ctx;
+  const part = tokens?.sources.has(p.id) ? tokens.total[p.id] : null;
+  const period = range.id === 'session' ? 'this session' : `in ${range.id}`;
+  const cost = part && estimate(part, unit);
+  const partial =
+    tokens && (tokens.cached || tokens.included < tokens.devices.length);
+  const label = part
+    ? `${partial ? 'Partial · ' : ''}${shortTokens(part.tokens)} tokens ${room >= 235 ? 'used ' : ''}${period}${cost !== '–' ? ` (≈${cost})` : ''}`
+    : !tokens || tokens.pending
+      ? 'Reading tokens…'
+      : 'Tokens unavailable';
+  const hint = [
+    part ? `${tokenCount(part.tokens)} tokens ${period}` : label,
+    cost && cost !== '–' && `Est. ${cost}`,
+    part?.unpriced ? `${tokenCount(part.unpriced)} without prices` : '',
+    tokens && coverage(tokens),
+    tokens && `as of ${clock(store.rangeQuery.at)}`,
+    'Click for calendar totals'
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  return div()
+    .id(`tokens-${p.id}`)
     .min_w(0)
-    .px(16)
-    .pt(12)
-    .pb(14)
-    .rounded(11)
-    .border(1)
-    .border_color(t.border);
+    .truncate()
+    .text_size(11.5)
+    .text_color(t.muted)
+    .cursor_pointer()
+    .hover((s) => s.text_color(t.foreground))
+    .tooltip(hint)
+    .on_click((_e, cx) => {
+      requestTokens(store.tokenQuery ? null : 'today');
+      cx.notify();
+    })
+    .child(label);
+}
+
+function limitLabels(ctx, p, width, reading, credit) {
+  const stack = width < (ctx.range.id === '7d' ? 350 : 425);
+  const row = (stack ? v_flex() : h_flex())
+    .gap(stack ? 3 : 16)
+    .min_w(0)
+    .child(reading)
+    .child(tokenLabel(ctx, p, stack ? width : width - 135));
+  if (!credit) return row;
+  return (width < 700 ? v_flex() : h_flex())
+    .gap(width < 700 ? 3 : 16)
+    .min_w(0)
+    .child(row)
+    .child(credit);
+}
+
+function tokenCard({ t, machines, view, width, compact, unit }) {
+  const query = store.tokenQuery;
+  const choose = (id, cx) => {
+    requestTokens(id);
+    cx.notify();
+  };
+  const summary = tokenSnapshot(view, 'tokenCache', machines, query);
+  const { total, sources, devices, days, included, pending } = summary;
+  const title = h_flex()
+    .flex_1()
+    .items_center()
+    .gap(10)
+    .child(div().font_semibold().child('AI tokens'))
+    .when(width < 800, (el) => el.child(currencyToggle(t)))
+    .child(button(t, 'token-close', 'Close', () => requestTokens(null)));
+  const controls = h_flex()
+    .gap(8)
+    .items_center()
+    .flex_wrap()
+    .child(segmented(t, 'token-days', periods, query.id, choose))
+    .child(
+      refreshButton(t, 'token-refresh', Boolean(pending), (_e, cx) =>
+        choose(query.id, cx)
+      )
+    );
+  const box = card(t, 'tokens')
+    .w_full()
+    .mb(GAP)
+    .gap(8)
+    .child(
+      width < 625
+        ? v_flex().gap(6).child(title).child(controls)
+        : h_flex().items_center().child(title).child(controls)
+    );
+  const note = (text) => caption(t, text);
+  if (included) {
+    const column = (label, part, available = true) =>
+      v_flex()
+        .flex_1()
+        .min_w(0)
+        .gap(2)
+        .child(note(label))
+        .child(
+          div()
+            .text_size(compact || width < 600 ? 14 : 18)
+            .font_semibold()
+            .child(available ? tokenCount(part.tokens) : '–')
+        )
+        .child(note(estimate(part, unit)));
+    box.child(
+      h_flex()
+        .gap(8)
+        .child(column('All tokens', total.all))
+        .child(column('Codex', total.codex, sources.has('codex')))
+        .child(column('Claude Code', total.claude, sources.has('claude')))
+    );
+    box.child(
+      note(`Estimated ${unit} at standard token rates · Includes cache reads`)
+    );
+    box.children(priceNotes(t, total.all, unit));
+  }
+  const status = pending
+    ? coverage(summary)
+    : `${date(query.at)} ${clock(query.at)} · ${coverage(summary)}`;
+  box.child(
+    h_flex()
+      .items_center()
+      .gap(8)
+      .child(note(status).flex_1())
+      .child(
+        button(
+          t,
+          'token-details',
+          view.tokenDetails ? 'Hide details' : 'Details',
+          (_e, cx) => {
+            view.tokenDetails = !view.tokenDetails;
+            cx.notify();
+          }
+        )
+      )
+  );
+  if (view.tokenDetails) {
+    const row = (label, part) =>
+      h_flex()
+        .gap(8)
+        .items_center()
+        .text_size(12)
+        .child(div().flex_1().min_w(0).truncate().child(label))
+        .when(width >= 630, (el) =>
+          el.children(
+            ['codex', 'claude'].map((source) =>
+              div()
+                .w(108)
+                .text_right()
+                .child(
+                  !part
+                    ? source === 'codex'
+                      ? 'Codex'
+                      : 'Claude Code'
+                    : part[source] && sources.has(source)
+                      ? tokenCount(part[source].tokens)
+                      : '–'
+                )
+            )
+          )
+        )
+        .child(part ? tokenAmounts(t, part.all, unit) : tokenHead(unit));
+    box.child(row('Machine').text_color(t.muted));
+    for (const device of devices)
+      box.child(
+        row([device.label, device.status].filter(Boolean).join(' · '), device)
+      );
+    if (total.models.size)
+      box.child(modelTable(t, total, unit, cardContentWidth(width)));
+    if (days.length > 1 && included) {
+      box.child(row('Day').text_color(t.muted));
+      for (const day of days)
+        box.child(row(`${weekday(day.at).slice(0, 3)} ${date(day.at)}`, day));
+    }
+  }
+  return box;
+}
 
 function cards(ctx, providers) {
   const { width, machines } = ctx;
@@ -1009,6 +1069,7 @@ function compactCards(ctx, providers) {
     const l = long && limit(ctx, p, long);
     // A used-up week says nothing more; the credits it runs on now do.
     const c = l && long.used >= 100 ? credits(ctx, p, l) : null;
+    const room = providers.length > 1 ? (width - 8) / 2 - 24 : width - 24;
     return small(`compact-${p.id}`)
       .child(
         title(
@@ -1017,36 +1078,37 @@ function compactCards(ctx, providers) {
           paceText(t, ahead, now)
         )
       )
+      .when(!long, (el) => el.child(tokenLabel(ctx, p, room)))
       .when(Boolean(long), (el) =>
         el
           .child(
-            h_flex()
-              .gap(12)
-              .text_size(12)
-              .child(
-                h_flex()
-                  .gap(5)
-                  .child(
-                    div().text_color(t.muted).child(windowName(long.minutes))
-                  )
-                  .child(
-                    div()
-                      .font_medium()
-                      .text_color(leftTone(t, 100 - long.used))
-                      .child(
-                        long.used >= 100
-                          ? 'used up'
-                          : `${percent(100 - long.used)} left`
-                      )
-                  )
-              )
-              .when(p.credits?.balance > 0, (row) =>
-                row.child(
+            limitLabels(
+              ctx,
+              p,
+              room,
+              h_flex()
+                .text_size(12)
+                .gap(5)
+                .child(
+                  div().text_color(t.muted).child(windowName(long.minutes))
+                )
+                .child(
                   div()
+                    .font_medium()
+                    .text_color(leftTone(t, 100 - long.used))
+                    .child(
+                      long.used >= 100
+                        ? 'used up'
+                        : `${percent(100 - long.used)} left`
+                    )
+                ),
+              p.credits?.balance > 0
+                ? div()
+                    .text_size(12)
                     .text_color(t.muted)
                     .child(`Credits ${amount(p.credits.balance)}`)
-                )
-              )
+                : null
+            )
           )
           .when(Boolean(c?.points.length), (el) =>
             el.child(live(ctx, { ...c, height: 30, fill: '14' }))
@@ -1176,7 +1238,7 @@ function machineCard(ctx, m, columns) {
       .child(div().text_size(12).text_color(t.muted).child(shortOnly(m)))
       .when(canRecord(m), (el) =>
         el.child(
-          smallButton(t, `keep-${m.name ?? ''}`, 'Keep history', () =>
+          button(t, `keep-${m.name ?? ''}`, 'Keep history', () =>
             keepHistory([m.name])
           )
         )
@@ -1314,6 +1376,7 @@ function providerCard(ctx, p, columns) {
         .items_center()
         .justify_center()
         .child(div().text_color(t.muted).child(waiting(p)))
+        .child(tokenLabel(ctx, p, inner))
         .when(needsSetup(p), (el) => el.child(setupButton(t, p)))
     );
   // The long window first: it is the one that decides the week.
@@ -1326,29 +1389,25 @@ function providerCard(ctx, p, columns) {
         [...p.windows].reverse().map((w, i) => {
           const l = limit(ctx, p, w),
             c = i ? null : credits(ctx, p, l);
+          const value = reading(
+            ctx,
+            l.id,
+            windowName(w.minutes),
+            100 - w.used,
+            l.span,
+            l.added,
+            true,
+            l.points
+          );
           return v_flex()
             .min_w(0)
             .flex_basis(0)
             .flex_grow(isShort(w) ? 1 : 2)
             .gap(6)
             .child(
-              h_flex()
-                .gap(16)
-                .min_w(0)
-                .overflow_hidden()
-                .child(
-                  reading(
-                    ctx,
-                    l.id,
-                    windowName(w.minutes),
-                    100 - w.used,
-                    l.span,
-                    l.added,
-                    true,
-                    l.points
-                  )
-                )
-                .when(Boolean(c), (el) => el.child(creditLine(ctx, c)))
+              i
+                ? value
+                : limitLabels(ctx, p, across(w), value, c && creditLine(ctx, c))
             )
             .child(
               div()
@@ -1479,4 +1538,4 @@ const waiting = (p) =>
     ? 'Claude Code tells its limits only to its status line'
     : `Shows after the next ${p.name} answer`;
 const setupButton = (t, p) =>
-  smallButton(t, `setup-${p.id}`, 'Show limits', () => claudeSetup(missing(p)));
+  button(t, `setup-${p.id}`, 'Show limits', () => claudeSetup(missing(p)));

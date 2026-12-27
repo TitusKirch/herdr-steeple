@@ -4,19 +4,31 @@ import {
   exec,
   focused,
   machines,
+  panes,
+  shared,
   terminals,
   window
 } from 'herdr';
-import { CLAUDE, CODEX, HISTORY, SAMPLE } from './scripts.js';
+import { CLAUDE, CODEX, HISTORY, SAMPLE, TOKENS } from './scripts.js';
+import {
+  parseTokens,
+  rangePeriod,
+  sessionPeriod,
+  tokenPeriod,
+  tokenSummary
+} from './tokens.js';
+import { shownPage } from './stage.js';
 import {
   addReading,
   cpuBetween,
   parseHistory,
   parseSample,
+  RANGES,
+  sessionRange,
   withLive
 } from './metrics.js';
 import { creditState, parseLimits, windows } from './limits.js';
-import { choices, keysFor, steadyText } from './data.js';
+import { choices, keysFor, screenPreview, steadyText } from './data.js';
 import { DAY, HOUR, MINUTE } from './time.js';
 
 // What was read so far. All copies of this mod share this module: the status row collects,
@@ -108,7 +120,7 @@ function entry(name) {
   return store.machines.get(name);
 }
 
-const PROVIDERS = [
+export const PROVIDERS = [
   { id: 'claude', name: 'Claude', icon: 'icons/claude.svg', app: 'claude' },
   { id: 'codex', name: 'Codex', icon: 'icons/codex.svg', app: 'codex' }
 ];
@@ -138,19 +150,22 @@ export function machineList() {
   }));
 }
 
-function currentWindows(found, now) {
+function currentUsage(found, now) {
   const minute = Math.floor(now / MINUTE);
   if (
     found.drawn?.minute !== minute ||
-    found.drawn.readings !== found.readings
+    found.drawn.readings !== found.readings ||
+    found.drawn.balances !== found.credits
   ) {
     found.drawn = {
       minute,
       readings: found.readings,
-      windows: windows(found.readings, now)
+      balances: found.credits,
+      windows: windows(found.readings, now),
+      credits: creditState(found.credits, now)
     };
   }
-  return found.drawn.windows;
+  return found.drawn;
 }
 
 /** Subscriptions in use on any machine, each with its current windows, shortest first. */
@@ -160,16 +175,16 @@ export function providerList(now) {
     const found = store.providers.get(p.id);
     if (!found?.on.size) return [];
     const program = [...running].find(([key]) => key?.startsWith(p.app))?.[1];
+    const usage = currentUsage(found, now);
     return [
       {
         ...p,
         program,
         recording: found.recording,
         on: [...found.on],
-        windows: currentWindows(found, now),
-        // Every reading kept, for ranges longer than a window.
+        windows: usage.windows,
         readings: found.readings,
-        credits: creditState(found.credits, now)
+        credits: usage.credits
       }
     ];
   });
@@ -179,26 +194,115 @@ const mark = (set, name, on) => (on ? set.add(name) : set.delete(name));
 const changed = () => {
   store.version += 1;
 };
-// What agents show, read with hc: { key, text } by address. The key changes with the agent's
+
+// Each request gets a fresh snapshot. Never add a rescan to the last one.
+// The status row owns the work even if the Overview tab closes mid-scan.
+export function requestTokens(id, now = Date.now()) {
+  store.tokenQuery = id ? tokenPeriod(id, now) : null;
+  changed();
+}
+
+// The collector and Overview must agree even before a range has been picked.
+export function overviewRange(list, providers, now) {
+  const history = list.some((m) => m.long?.length);
+  const ranged = history || providers.some((p) => p.windows.length);
+  const ranges = sessionStart()
+    ? [sessionRange(sessionStart(), now), ...RANGES]
+    : RANGES;
+  const chosen = ranged && shared('steeple.range');
+  const range =
+    ranges.find((r) => r.id === chosen) ??
+    ranges.find((r) => r.id === (history ? '7d' : '1h'));
+  return { ranges, ranged, range };
+}
+
+export function requestHistory(now = Date.now()) {
+  const list = sessionList(now);
+  store.historyQuery = list.length ? sessionPeriod(list, now) : null;
+  changed();
+}
+
+function tokenRequests(page, now) {
+  // The palette can open Overview in a regular mod tab outside the dashboard stack.
+  if (!page && panes().some((p) => p.focused && p.mod === 'steeple'))
+    page = 'overview';
+  if (page === 'sessions') {
+    const query = store.historyQuery;
+    if (
+      !query ||
+      now - query.at >= HISTORY_EVERY ||
+      !query.rows.has(sessionStart())
+    )
+      requestHistory(now);
+    return [store.historyQuery];
+  }
+  if (page === 'overview') {
+    const providers = providerList(now);
+    const { range } = overviewRange(machineList(), providers, now);
+    const query = store.rangeQuery;
+    if (
+      providers.length &&
+      (!query ||
+        query.id !== 'range-' + range.id ||
+        (range.id === 'session' && query.starts[0] !== sessionStart()) ||
+        now - query.at >= HISTORY_EVERY)
+    ) {
+      store.rangeQuery = rangePeriod(range, sessionStart(), now);
+      changed();
+    }
+    const days = store.tokenQuery;
+    if (
+      days &&
+      (new Date(days.at).toDateString() !== new Date(now).toDateString() ||
+        (days.id === 'today' && now - days.at >= HISTORY_EVERY))
+    )
+      requestTokens(days.id, now);
+    return [providers.length ? store.rangeQuery : null, store.tokenQuery];
+  }
+  return [];
+}
+
+// A pointer moving over the graph should never merge a month of reports.
+export function tokenSnapshot(view, key, list, query) {
+  if (!query) return null;
+  const online = JSON.stringify(list.map((m) => [m.name, m.online]));
+  const cached = view[key];
+  if (
+    cached?.query !== query ||
+    cached.version !== store.version ||
+    cached.online !== online
+  )
+    view[key] = {
+      query,
+      version: store.version,
+      online,
+      summary: tokenSummary(list, query)
+    };
+  return view[key].summary;
+}
+
+// What agents show, read with hc: { key, preview } by address. The key changes with the agent's
 // state, so a new question or answer is read again.
 const screens = new Map();
 const READ_SCREEN = 'PATH="$HOME/.local/bin:$PATH" hc read --lines "$2" "$1"';
 
-/** The screen of an agent in this state, or null until it has been read. */
+/** Parse once when hc returns. Redrawing never has to scan the terminal text. */
 export function screen(a, lines = 0) {
-  const key = `${a.status} ${a.since} ${a.turn ?? ''} ${lines}`,
-    had = screens.get(a.address);
-  if (had?.key === key) return had.text;
-  screens.set(a.address, { key, text: null });
+  const key = `${a.status} ${a.since} ${a.turn ?? ''} ${lines}`;
+  const had = screens.get(a.address);
+  if (had?.key === key) return had.preview;
+  const entry = { key, preview: null };
+  screens.set(a.address, entry);
+  const received = (text) => {
+    if (screens.get(a.address) !== entry) return;
+    entry.preview = screenPreview(text, lines > 0);
+    changed();
+  };
   exec('sh', ['-c', READ_SCREEN, 'sh', a.address, String(lines)], {
     timeout: 8000
   })
-    .then((r) => {
-      if (screens.get(a.address)?.key !== key) return;
-      screens.set(a.address, { key, text: r.code === 0 ? r.stdout : '' });
-      changed();
-    })
-    .catch(() => screens.set(a.address, { key, text: '' }));
+    .then((r) => received(r.code === 0 ? r.stdout : ''))
+    .catch(() => received(''));
   return null;
 }
 
@@ -324,14 +428,17 @@ export class Collector {
       const kept = JSON.parse(localStorage.getItem('providers') ?? '[]');
       for (const [
         id,
-        { on, recording, byMachine, creditsByMachine, scanned }
+        { on, recording, byMachine, creditsByMachine, codexScanned }
       ] of kept) {
         const p = this.provider(id);
         p.on = new Set(on);
         p.recording = new Set(recording);
         p.byMachine = new Map(byMachine);
         p.creditsByMachine = new Map(creditsByMachine);
-        for (const [name, at] of scanned ?? []) this.codexScanned.set(name, at);
+        // The old "scanned" marker predates zero balances. Read those files once
+        // more and merge the missing readings with what was already saved.
+        for (const [name, at] of codexScanned ?? [])
+          this.codexScanned.set(name, at);
         this.merge(p);
       }
     } catch {}
@@ -366,7 +473,7 @@ export class Collector {
             recording: [...p.recording],
             byMachine: [...p.byMachine],
             creditsByMachine: [...p.creditsByMachine],
-            scanned: id === 'codex' ? [...this.codexScanned] : []
+            codexScanned: id === 'codex' ? [...this.codexScanned] : []
           }
         ])
       )
@@ -477,18 +584,38 @@ export class Collector {
 
   tick(cx) {
     this.watch();
+    const requests =
+      window()?.visible === false ? [] : tokenRequests(shownPage(), Date.now());
     if (store.refresh && store.refresh !== this.refreshed) {
       this.refreshed = store.refresh;
       for (const key of this.due.keys())
         if (!key.startsWith('sample')) this.due.delete(key);
     }
     const list = machines();
-    const known = new Set(list.map((m) => m.name));
-    for (const name of store.machines.keys())
-      if (!known.has(name) && list.every((m) => m.layout !== 'loading')) {
+    // Unreachable machines are still listed. Wait for the list to settle before
+    // forgetting removed machines, including their cached subscription readings.
+    if (list.length && list.every((m) => m.layout !== 'loading')) {
+      const known = new Set(list.map((m) => m.name));
+      for (const name of store.machines.keys()) {
+        if (known.has(name)) continue;
         store.machines.delete(name);
         changed();
       }
+      for (const name of this.codexScanned.keys())
+        if (!known.has(name)) this.codexScanned.delete(name);
+      for (const p of store.providers.values()) {
+        let removed = false;
+        for (const name of p.byMachine.keys()) {
+          if (known.has(name)) continue;
+          p.byMachine.delete(name);
+          p.creditsByMachine.delete(name);
+          p.on.delete(name);
+          p.recording.delete(name);
+          removed = true;
+        }
+        if (removed) this.merge(p);
+      }
+    }
     const pace = window()?.visible === false ? HIDDEN_EVERY : SAMPLE_EVERY;
     for (const { name, layout } of list) {
       if (name !== null && layout !== 'ready') {
@@ -507,7 +634,17 @@ export class Collector {
               : MINUTE,
           () => this.history(name)
         );
-      if (entry(name).unsupported) continue;
+      // Reading subscriptions needs a shell, but not Linux /proc counters.
+      if (entry(name).noShell) continue;
+      const e = entry(name);
+      const request = requests.find(
+        (q) =>
+          q &&
+          e.tokenReports?.get(q.id)?.request !== q &&
+          e.tokenErrors?.get(q.id) !== q
+      );
+      if (request)
+        this.job(cx, `tokens ${name}`, 0, () => this.tokens(name, request));
       this.job(cx, `claude ${name}`, settingUp() ? SOON : LIMITS_EVERY, () =>
         this.claude(name)
       );
@@ -523,6 +660,7 @@ export class Collector {
     } catch (error) {
       // No sh on this computer (Windows without WSL). Elsewhere it is more likely the line.
       if (name === null && !entry(name).seen) {
+        entry(name).noShell = true;
         entry(name).unsupported = true;
         changed();
       }
@@ -532,6 +670,7 @@ export class Collector {
       at = Date.now(),
       reading = result.code === 0 ? parseSample(result.stdout) : null;
     e.seen = at;
+    e.noShell = false;
     e.unsupported = !reading;
     if (reading) {
       const cpu = cpuBetween(e.before, reading);
@@ -559,10 +698,28 @@ export class Collector {
     changed();
   }
 
+  async tokens(name, request) {
+    const e = entry(name);
+    try {
+      const result = await shOk(TOKENS, name, request.args, 120_000);
+      const report = parseTokens(result.stdout, request);
+      if (store.machines.get(name) !== e) return;
+      e.tokenReports ??= new Map();
+      e.tokenReports.set(request.id, { ...report, request });
+      e.tokenErrors?.delete(request.id);
+    } catch {
+      e.tokenErrors ??= new Map();
+      e.tokenErrors.set(request.id, request);
+    } finally {
+      changed();
+    }
+  }
+
   async claude(name) {
     const { present, recording, readings } = parseLimits(
       (await shOk(CLAUDE, name)).stdout
     );
+    if (!machines().some((m) => m.name === name)) return;
     const p = this.provider('claude');
     mark(p.on, name, present);
     mark(p.recording, name, recording);
@@ -579,26 +736,26 @@ export class Collector {
     const { present, readings, credits } = parseLimits(
       (await shOk(CODEX, name, [String(minutes)], 120_000)).stdout
     );
+    if (!machines().some((m) => m.name === name)) return;
     this.codexScanned.set(name, started);
     const p = this.provider('codex');
     mark(p.on, name, present);
-    const before = scanned ? (p.byMachine.get(name) ?? []) : [];
-    const seen = new Set(before.map((r) => `${r.at} ${r.minutes}`));
-    p.byMachine.set(
-      name,
-      [
-        ...before,
-        ...readings.filter((r) => !seen.has(`${r.at} ${r.minutes}`))
-      ].filter((r) => r.at > started - READING_KEPT)
-    );
-    const had = scanned ? (p.creditsByMachine.get(name) ?? []) : [];
-    const times = new Set(had.map((r) => r.at));
-    p.creditsByMachine.set(
-      name,
-      [...had, ...credits.filter((r) => !times.has(r.at))].filter(
-        (r) => r.at > started - READING_KEPT
-      )
-    );
+    // Overlapping scans must resolve simultaneous reports like a single full scan.
+    const since = started - READING_KEPT;
+    const limits = new Map(),
+      balances = new Map();
+    for (const r of [...(p.byMachine.get(name) ?? []), ...readings]) {
+      if (r.at <= since) continue;
+      const key = `${r.at} ${r.minutes} ${r.reset}`;
+      if (!limits.has(key) || r.used > limits.get(key).used) limits.set(key, r);
+    }
+    for (const r of [...(p.creditsByMachine.get(name) ?? []), ...credits]) {
+      if (r.at <= since) continue;
+      if (!balances.has(r.at) || r.balance < balances.get(r.at).balance)
+        balances.set(r.at, r);
+    }
+    p.byMachine.set(name, [...limits.values()]);
+    p.creditsByMachine.set(name, [...balances.values()]);
     this.merge(p);
   }
 
